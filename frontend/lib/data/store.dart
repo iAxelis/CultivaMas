@@ -47,6 +47,7 @@ class AppStore extends ChangeNotifier {
     'varieties': const [],
     'users': const [],
     'audit': const [],
+    'profitability': const [],
   };
 
   static const permissions = [
@@ -106,10 +107,14 @@ class AppStore extends ChangeNotifier {
       !isAuthenticated || role == UserRole.admin;
 
   double availableKg(FarmCycle cycle) {
-    final sold = sales
+    final soldFromSales = sales
         .where((sale) => sale.cycleId == cycle.id && !sale.cancelled)
         .fold<double>(0, (sum, sale) => sum + sale.kg);
-    return (cycle.harvestedKg - sold).clamp(0, double.infinity);
+    final effectiveSold = soldFromSales > 0 ? soldFromSales : cycle.soldKg;
+    return (cycle.harvestedKg - cycle.postHarvestLossKg - effectiveSold).clamp(
+      0,
+      double.infinity,
+    );
   }
 
   Future<void> restoreSession() async {
@@ -157,8 +162,10 @@ class AppStore extends ChangeNotifier {
     final includeStaticCatalogs = forceCatalogs || !_staticCatalogsLoaded;
     final keys = <String>{
       if (role == UserRole.admin) '__company__',
-      if (role != UserRole.capturista) '__alerts__',
+      if (role != UserRole.capturista) ...['__alerts__', 'profitability'],
       'cycles',
+      'properties',
+      'parcels',
       if (role != UserRole.contador) 'activities',
       'expenses',
       if (role == UserRole.capturista || role == UserRole.admin) ...[
@@ -166,12 +173,7 @@ class AppStore extends ChangeNotifier {
         'losses',
       ],
       if (role != UserRole.capturista) ...['sales', 'clients', 'suppliers'],
-      if (role == UserRole.admin) ...[
-        'properties',
-        'parcels',
-        'users',
-        'audit',
-      ],
+      if (role == UserRole.admin) ...['users', 'audit'],
       'expenseCategories',
       if (includeStaticCatalogs) ...[
         'crops',
@@ -207,11 +209,11 @@ class AppStore extends ChangeNotifier {
       'empresas' => <String>{if (isAdmin) '__company__', if (isAdmin) 'audit'},
       'catalogos' => <String>{'expenseCategories', if (isAdmin) 'audit'},
       'predios' => <String>{
-        if (isAdmin) 'properties',
-        if (isAdmin) 'parcels',
+        'properties',
+        'parcels',
         if (isAdmin) 'audit',
       },
-      'parcelas' => <String>{if (isAdmin) 'parcels', if (isAdmin) 'audit'},
+      'parcelas' => <String>{'parcels', if (isAdmin) 'audit'},
       'actividades' => <String>{
         if (canViewActivities) 'activities',
         if (!isCapturista) '__alerts__',
@@ -219,28 +221,28 @@ class AppStore extends ChangeNotifier {
       },
       'gastos' => <String>{
         'expenses',
-        if (!isCapturista) '__alerts__',
+        if (!isCapturista) ...['__alerts__', 'profitability'],
         if (isAdmin) 'audit',
       },
       'cosechas' => <String>{
         if (isCapturista || isAdmin) 'harvests',
-        if (!isCapturista) '__alerts__',
+        if (!isCapturista) ...['__alerts__', 'profitability'],
         if (isAdmin) 'audit',
       },
       'mermas' => <String>{
         if (isCapturista || isAdmin) 'losses',
-        if (!isCapturista) '__alerts__',
+        if (!isCapturista) ...['__alerts__', 'profitability'],
         if (isAdmin) 'audit',
       },
       'ventas' || 'cobros' => <String>{
         if (canViewSales) 'sales',
-        if (!isCapturista) '__alerts__',
+        if (!isCapturista) ...['__alerts__', 'profitability'],
         if (isAdmin) 'audit',
       },
       'ciclos' => <String>{
         'cycles',
-        if (isAdmin) 'parcels',
-        if (!isCapturista) '__alerts__',
+        'parcels',
+        if (!isCapturista) ...['__alerts__', 'profitability'],
         if (isAdmin) 'audit',
       },
       _ => null,
@@ -336,6 +338,17 @@ class AppStore extends ChangeNotifier {
                   'auditoria',
                   queryParameters: const {'page': 1, 'limit': 100},
                 ),
+            'profitability':
+                () async {
+                  try {
+                    return await _backendRepository.list(
+                      'reportes/rentabilidad',
+                      queryParameters: const {'page': 1, 'limit': 100},
+                    );
+                  } on ApiException {
+                    return const <Map<String, dynamic>>[];
+                  }
+                },
           };
 
       List<Map<String, dynamic>>? fetchedVarieties;
@@ -441,10 +454,13 @@ class AppStore extends ChangeNotifier {
           'expenses',
           'sales',
           'harvests',
+          'losses',
           'units',
+          'crops',
           'varieties',
           'properties',
           'parcels',
+          'profitability',
         }.contains,
       )) {
         _loadCycles(
@@ -452,8 +468,11 @@ class AppStore extends ChangeNotifier {
           _workspaceRaw['expenses']!,
           _workspaceRaw['sales']!,
           _workspaceRaw['harvests']!,
+          _workspaceRaw['losses']!,
           _workspaceRaw['units']!,
+          _workspaceRaw['crops']!,
           _workspaceRaw['varieties']!,
+          _workspaceRaw['profitability']!,
         );
       }
       if (updatedKeys.contains('audit')) {
@@ -533,6 +552,11 @@ class AppStore extends ChangeNotifier {
   Future<void> annulPayment(String id) async {
     await _backendRepository.patchAction('cobros/$id/anular');
     await _refreshForMutation('cobros/$id/anular');
+  }
+
+  Future<void> transitionCycle(String cycleId, String action) async {
+    await _backendRepository.patchAction('ciclos/$cycleId/$action');
+    await _refreshForMutation('ciclos/$cycleId/$action');
   }
 
   void _clearWorkspace() {
@@ -755,16 +779,35 @@ class AppStore extends ChangeNotifier {
     List<Map<String, dynamic>> expenseRows,
     List<Map<String, dynamic>> saleRows,
     List<Map<String, dynamic>> harvestRows,
+    List<Map<String, dynamic>> lossRows,
     List<Map<String, dynamic>> units,
+    List<Map<String, dynamic>> crops,
     List<Map<String, dynamic>> varieties,
+    List<Map<String, dynamic>> profitabilityRows,
   ) {
     final unitFactors = {
       for (final unit in units) _id(unit['id']): _decimal(unit['factorABase']),
     };
-    final varietyNames = {
-      for (final variety in varieties)
-        _id(variety['id']): _text(variety['nombre']),
+    final cropNames = {
+      for (final crop in crops) _id(crop['id']): _text(crop['nombre']),
     };
+    final varietyMap = {
+      for (final variety in varieties) _id(variety['id']): variety,
+    };
+    final profitabilityByCycle = <String, Map<String, dynamic>>{};
+    for (final row in profitabilityRows) {
+      final cicloInfo = row['ciclo'];
+      final indicadores = row['indicadores'];
+      if (cicloInfo is Map && indicadores is Map) {
+        final cid = cicloInfo['id']?.toString();
+        if (cid != null && cid.isNotEmpty) {
+          profitabilityByCycle[cid] = {
+            'ciclo': Map<String, dynamic>.from(cicloInfo),
+            'indicadores': Map<String, dynamic>.from(indicadores),
+          };
+        }
+      }
+    }
     final expenses = <String, double>{};
     for (final row in expenseRows) {
       final id = _id(row['cicloId']);
@@ -775,6 +818,7 @@ class AppStore extends ChangeNotifier {
       );
     }
     final incomes = <String, double>{};
+    final soldByCycle = <String, double>{};
     for (final row in saleRows) {
       if (row['estado'] == 'CANCELADA') continue;
       final id = _id(row['cicloId']);
@@ -782,6 +826,20 @@ class AppStore extends ChangeNotifier {
         id,
         (total) => total + _decimal(row['total']),
         ifAbsent: () => _decimal(row['total']),
+      );
+      final lineItems = row['renglones'];
+      final saleKg =
+          lineItems is List
+              ? lineItems.fold<double>(0, (sum, line) {
+                if (line is! Map) return sum;
+                final factor = unitFactors[_id(line['unidadId'])] ?? 1;
+                return sum + _decimal(line['cantidad']) * factor;
+              })
+              : 0.0;
+      soldByCycle.update(
+        id,
+        (total) => total + saleKg,
+        ifAbsent: () => saleKg,
       );
     }
     final harvests = <String, double>{};
@@ -794,6 +852,19 @@ class AppStore extends ChangeNotifier {
         ifAbsent: () => _decimal(row['cantidad']) * factor,
       );
     }
+    final postHarvestLosses = <String, double>{};
+    final fieldLosses = <String, double>{};
+    for (final row in lossRows) {
+      final id = _id(row['cicloId']);
+      final factor = unitFactors[_id(row['unidadId'])] ?? 1;
+      final kg = _decimal(row['cantidad']) * factor;
+      final stage = _text(row['etapa']).toUpperCase();
+      if (stage == 'CAMPO') {
+        fieldLosses.update(id, (total) => total + kg, ifAbsent: () => kg);
+      } else {
+        postHarvestLosses.update(id, (total) => total + kg, ifAbsent: () => kg);
+      }
+    }
     final parcelNames = {
       for (final property in properties)
         for (final parcel in property.parcels) parcel.id: parcel.name,
@@ -805,25 +876,89 @@ class AppStore extends ChangeNotifier {
           final id = _id(row['id']);
           final parcelId = _id(row['parcelaId']);
           final varietyId = _id(row['variedadId']);
-          final crop = varietyNames[varietyId] ?? '';
+          final variety = varietyMap[varietyId];
+          final prof = profitabilityByCycle[id];
+          final profCiclo = prof?['ciclo'] as Map<String, dynamic>?;
+          final profInd = prof?['indicadores'] as Map<String, dynamic>?;
+
+          final varietyName = _text(
+            variety?['nombre'],
+            fallback: _text(profCiclo?['variedad']),
+          );
+          final cropIdStr = variety?['cultivoId']?.toString() ?? '';
+          final cropName = _text(
+            cropNames[cropIdStr],
+            fallback: _text(profCiclo?['cultivo']),
+          );
+          final durationDays =
+              variety?['duracionCicloDias'] is int
+                  ? variety!['duracionCicloDias'] as int
+                  : int.tryParse('${variety?['duracionCicloDias'] ?? ''}');
+          final cropLabel =
+              cropName.isNotEmpty && varietyName.isNotEmpty
+                  ? '$cropName · $varietyName'
+                  : varietyName.isNotEmpty
+                  ? varietyName
+                  : cropName;
+
+          final rawName = _text(row['nombre']);
+          final resolvedParcel = _text(
+            row['parcelaNombre'],
+            fallback:
+                parcelNames[parcelId] ??
+                _text(profCiclo?['parcela'], fallback: 'Parcela $parcelId'),
+          );
+          final harvestedVal =
+              harvests.containsKey(id)
+                  ? harvests[id]!
+                  : _decimal(profInd?['kgCosechados']);
+          final postLossVal =
+              postHarvestLosses.containsKey(id)
+                  ? postHarvestLosses[id]!
+                  : _decimal(profInd?['kgMermaPoscosecha']);
+          final fieldLossVal =
+              fieldLosses.containsKey(id)
+                  ? fieldLosses[id]!
+                  : _decimal(profInd?['kgMermaCampo']);
+          final soldVal =
+              soldByCycle.containsKey(id)
+                  ? soldByCycle[id]!
+                  : _decimal(profInd?['kgVendidos']);
+
           return FarmCycle(
             id: id,
-            parcel: _text(
-              row['parcelaNombre'],
-              fallback: parcelNames[parcelId] ?? 'Parcela $parcelId',
-            ),
+            parcel: resolvedParcel,
             crop:
-                crop.isNotEmpty
-                    ? crop
-                    : _text(row['nombre'], fallback: 'Ciclo'),
+                cropLabel.isNotEmpty
+                    ? cropLabel
+                    : rawName.isNotEmpty
+                    ? rawName
+                    : 'Ciclo #$id',
             status: _cycleStatus(row['estado']),
             area: _decimal(row['superficieSembrada']),
-            cost: expenses[id] ?? 0,
-            income: incomes[id] ?? 0,
-            harvestedKg: harvests[id] ?? 0,
+            cost:
+                expenses.containsKey(id)
+                    ? expenses[id]!
+                    : _decimal(profInd?['costoTotal']),
+            income:
+                incomes.containsKey(id)
+                    ? incomes[id]!
+                    : _decimal(profInd?['totalFacturado']),
+            harvestedKg: harvestedVal,
             goalKg: _decimal(row['metaProduccionKg']),
             parcelId: parcelId,
             varietyId: varietyId,
+            name: rawName,
+            cropName: cropName,
+            varietyName: varietyName,
+            cycleDurationDays: durationDays,
+            startDate: _tryDate(row['fechaInicio']),
+            endDate: _tryDate(row['fechaFin']),
+            closedAt: _tryDate(row['cerradoEn']),
+            observations: _text(row['observaciones']),
+            postHarvestLossKg: postLossVal,
+            fieldLossKg: fieldLossVal,
+            soldKg: soldVal,
           );
         }),
       );
@@ -1129,10 +1264,16 @@ class AppStore extends ChangeNotifier {
   bool canAccess(String module) {
     if (role == UserRole.admin) return true;
     if (role == UserRole.capturista) {
-      return const {'categorias', 'perfil', 'ayuda'}.contains(module);
+      return const {'predios', 'categorias', 'perfil', 'ayuda'}.contains(module);
     }
     return !const {'usuarios', 'empresa', 'auditoria'}.contains(module);
   }
+}
+
+DateTime? _tryDate(Object? value) {
+  final raw = value?.toString().trim() ?? '';
+  if (raw.isEmpty) return null;
+  return DateTime.tryParse(raw)?.toLocal();
 }
 
 String _id(Object? value) {

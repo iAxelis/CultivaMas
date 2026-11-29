@@ -43,6 +43,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
   final saleTaxController = TextEditingController();
   final cycleNameController = TextEditingController();
   final cycleDateController = TextEditingController();
+  final cycleEndDateController = TextEditingController();
   final cycleAreaController = TextEditingController();
   final cycleGoalController = TextEditingController();
   final dateController = TextEditingController();
@@ -69,6 +70,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
   String saleUnit = 'kg';
   String paymentMethod = 'Efectivo';
   String closeReason = 'Fin de temporada';
+  bool startCycleImmediately = true;
   final BackendRepository _filesRepository = BackendRepository();
   String? attachmentName;
   Uint8List? attachmentBytes;
@@ -102,6 +104,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
     saleTaxController.dispose();
     cycleNameController.dispose();
     cycleDateController.dispose();
+    cycleEndDateController.dispose();
     cycleAreaController.dispose();
     cycleGoalController.dispose();
     dateController.dispose();
@@ -126,6 +129,8 @@ class _DataFormScreenState extends State<DataFormScreen> {
     return switch (unit) {
       'ton' => amount * 1000,
       'caja' => amount * 20,
+      'costal' => amount * 50,
+      'g' => amount * 0.001,
       _ => amount,
     };
   }
@@ -135,9 +140,17 @@ class _DataFormScreenState extends State<DataFormScreen> {
     return switch (saleUnit) {
       'ton' => amount * 1000,
       'caja' => amount * 20,
+      'costal' => amount * 50,
+      'g' => amount * 0.001,
       _ => amount,
     };
   }
+
+  String _weightUnitSuffix(String unitKey) => switch (unitKey) {
+    'caja' => 'caja 20 kg',
+    'costal' => 'costal 50 kg',
+    _ => unitKey,
+  };
 
   double get saleSubtotal =>
       _number(quantityController) * _number(priceController);
@@ -202,6 +215,8 @@ class _DataFormScreenState extends State<DataFormScreen> {
         'kg' => code == 'kg' || name.contains('kilogram'),
         'ton' => code.contains('ton') || name.contains('tonelada'),
         'caja' => code.contains('caja') || name.contains('caja'),
+        'costal' => code.contains('costal') || name.contains('costal'),
+        'g' => code == 'g' || name.contains('gramo'),
         'pieza' => code.contains('pieza') || name.contains('pieza'),
         'litro' => code.contains('litro') || name.contains('litro'),
         'hora' => code.contains('hora') || name.contains('hora'),
@@ -290,15 +305,40 @@ class _DataFormScreenState extends State<DataFormScreen> {
     _ => 'Nuevo registro',
   };
 
+  bool _isCycleEligibleForForm(FarmCycle cycle) {
+    if (cycle.status == CycleStatus.activo ||
+        cycle.status == CycleStatus.suspendido) {
+      return true;
+    }
+    if (cycle.status == CycleStatus.planificado &&
+        (widget.type == 'activity' || widget.type == 'expense')) {
+      return true;
+    }
+    return false;
+  }
+
+  DateTime? _parseInputDate(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final iso = DateTime.tryParse(text);
+    if (iso != null) return DateTime(iso.year, iso.month, iso.day);
+    final parts = text.split('/');
+    if (parts.length == 3) {
+      final day = int.tryParse(parts[0]);
+      final month = int.tryParse(parts[1]);
+      final year = int.tryParse(parts[2]);
+      if (day != null && month != null && year != null) {
+        return DateTime(year, month, day);
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     if (cycleId == null && widget.type != 'cycle' && store.cycles.isNotEmpty) {
-      final eligible = store.cycles.where(
-        (cycle) =>
-            cycle.status == CycleStatus.activo ||
-            cycle.status == CycleStatus.suspendido,
-      );
+      final eligible = store.cycles.where(_isCycleEligibleForForm);
       if (eligible.isNotEmpty) cycleId = eligible.first.id;
     }
     final parcels = store.properties.expand((property) => property.parcels);
@@ -324,11 +364,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
         !varietyNames.contains(selectedVariety)) {
       selectedVariety = varietyNames.first;
     }
-    final hasEligibleCycle = store.cycles.any(
-      (cycle) =>
-          cycle.status == CycleStatus.activo ||
-          cycle.status == CycleStatus.suspendido,
-    );
+    final hasEligibleCycle = store.cycles.any(_isCycleEligibleForForm);
     if (widget.type == 'cycle' &&
         (availableParcels.isEmpty || varieties.isEmpty)) {
       return Scaffold(
@@ -548,6 +584,11 @@ class _DataFormScreenState extends State<DataFormScreen> {
         if (_number(cycleGoalController) <= 0) {
           return 'La meta de producción debe ser mayor que cero.';
         }
+        final startDate = _parseInputDate(cycleDateController.text);
+        final endDate = _parseInputDate(cycleEndDateController.text);
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+          return 'La fecha estimada de cierre no puede ser anterior a la fecha de inicio.';
+        }
         break;
       case 'activity':
         if (quantityController.text.trim().isNotEmpty &&
@@ -666,14 +707,14 @@ class _DataFormScreenState extends State<DataFormScreen> {
         isExpanded: true,
         initialValue: cycleId,
         items: [
-          for (final cycle in store.cycles.where(
-            (item) =>
-                item.status == CycleStatus.activo ||
-                item.status == CycleStatus.suspendido,
-          ))
+          for (final cycle in store.cycles.where(_isCycleEligibleForForm))
             DropdownMenuItem(
               value: cycle.id,
-              child: Text('${cycle.crop} · ${cycle.parcel}'),
+              child: Text(
+                cycle.displayName.isEmpty
+                    ? '${cycle.crop} · ${cycle.parcel}'
+                    : '${cycle.crop} (${cycle.displayName}) · ${cycle.parcel}',
+              ),
             ),
         ],
         onChanged: (value) => setState(() => cycleId = value),
@@ -1024,8 +1065,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
                 initialValue: unit,
                 items: const [
                   DropdownMenuItem(value: 'kg', child: Text('kg')),
-                  DropdownMenuItem(value: 'ton', child: Text('ton')),
-                  DropdownMenuItem(value: 'caja', child: Text('caja')),
+                  DropdownMenuItem(value: 'ton', child: Text('ton (1,000 kg)')),
+                  DropdownMenuItem(value: 'caja', child: Text('caja 20 kg')),
+                  DropdownMenuItem(
+                    value: 'costal',
+                    child: Text('costal 50 kg'),
+                  ),
+                  DropdownMenuItem(value: 'g', child: Text('g')),
                 ],
                 onChanged: (value) => setState(() => unit = value!),
                 validator:
@@ -1154,14 +1200,16 @@ class _DataFormScreenState extends State<DataFormScreen> {
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Unidad de medida',
-        help: 'Obligatoria.',
+        help: 'Obligatoria (solo unidades de peso).',
         child: DropdownButtonFormField<String>(
           isExpanded: true,
           initialValue: unit,
           items: const [
             DropdownMenuItem(value: 'kg', child: Text('kg')),
-            DropdownMenuItem(value: 'ton', child: Text('ton')),
+            DropdownMenuItem(value: 'ton', child: Text('ton (1,000 kg)')),
             DropdownMenuItem(value: 'caja', child: Text('caja 20 kg')),
+            DropdownMenuItem(value: 'costal', child: Text('costal 50 kg')),
+            DropdownMenuItem(value: 'g', child: Text('g')),
           ],
           onChanged: (value) => setState(() => unit = value!),
           validator: (value) => value == null ? 'Selecciona una unidad.' : null,
@@ -1177,15 +1225,28 @@ class _DataFormScreenState extends State<DataFormScreen> {
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Cantidad',
-        help: 'Expresada en kilogramos.',
+        help: 'Se convertirá automáticamente a kilogramos.',
         child: TextFormField(
           controller: quantityController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           validator:
               (value) => _positiveNumberError(value, 'La cantidad de merma'),
-          decoration: const InputDecoration(suffixText: 'kg', hintText: '0'),
+          decoration: InputDecoration(
+            suffixText: _weightUnitSuffix(unit),
+            hintText: '0',
+          ),
         ),
       ),
+      if (unit != 'kg') ...[
+        const SizedBox(height: 12),
+        InfoBanner(
+          title: 'Conversión automática',
+          text:
+              'Equivale a ${quantity.format(convertedKg)} kg para el balance del ciclo.',
+          tone: AppColors.green,
+          icon: Icons.sync_alt_rounded,
+        ),
+      ],
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Observaciones',
@@ -1390,8 +1451,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
                 decoration: const InputDecoration(labelText: 'Unidad'),
                 items: const [
                   DropdownMenuItem(value: 'kg', child: Text('kg')),
-                  DropdownMenuItem(value: 'ton', child: Text('ton')),
+                  DropdownMenuItem(value: 'ton', child: Text('ton (1,000 kg)')),
                   DropdownMenuItem(value: 'caja', child: Text('caja 20 kg')),
+                  DropdownMenuItem(
+                    value: 'costal',
+                    child: Text('costal 50 kg'),
+                  ),
+                  DropdownMenuItem(value: 'g', child: Text('g')),
                 ],
                 onChanged: (value) {
                   if (value != null) setState(() => saleUnit = value);
@@ -1436,7 +1502,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
                   },
                   decoration: InputDecoration(
                     labelText: 'Cantidad',
-                    suffixText: saleUnit == 'caja' ? 'caja 20 kg' : saleUnit,
+                    suffixText: _weightUnitSuffix(saleUnit),
                   ),
                 ),
                 TextFormField(
@@ -1448,7 +1514,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
                   validator:
                       (value) => _positiveNumberError(value, 'El precio'),
                   decoration: InputDecoration(
-                    labelText: 'Precio / $saleUnit',
+                    labelText: 'Precio / ${_weightUnitSuffix(saleUnit)}',
                     prefixText: '\$ ',
                   ),
                 ),
@@ -1569,6 +1635,30 @@ class _DataFormScreenState extends State<DataFormScreen> {
     ];
   }
 
+  String _varietyDisplayLabel(
+    AppStore store,
+    Map<String, dynamic> variety,
+  ) {
+    final varName = '${variety['nombre'] ?? ''}'.trim();
+    final cropId = '${variety['cultivoId'] ?? ''}';
+    var cropName = '';
+    for (final crop in store.catalogs['crops'] ?? const []) {
+      if ('${crop['id']}' == cropId) {
+        cropName = '${crop['nombre'] ?? ''}'.trim();
+        break;
+      }
+    }
+    final duration = variety['duracionCicloDias'];
+    final base =
+        cropName.isNotEmpty && varName.isNotEmpty
+            ? '$cropName · $varName'
+            : varName;
+    if (duration != null && '$duration'.isNotEmpty) {
+      return '$base ($duration días)';
+    }
+    return base;
+  }
+
   List<Widget> _cycleFields(AppStore store) {
     final parcels = store.properties.expand((property) => property.parcels);
     final occupied =
@@ -1580,6 +1670,12 @@ class _DataFormScreenState extends State<DataFormScreen> {
     final available =
         parcels.where((parcel) => !occupied.contains(parcel.id)).toList();
     final varieties = store.catalogs['varieties'] ?? [];
+    final selectedVarietyRow = _firstOrNull(
+      varieties.where((row) => '${row['nombre']}' == selectedVariety),
+    );
+    final selectedVarietyDescription =
+        '${selectedVarietyRow?['descripcion'] ?? ''}'.trim();
+    final selectedVarietyDays = selectedVarietyRow?['duracionCicloDias'];
     final selectedParcelArea =
         _firstOrNull(
           available.where((parcel) => parcel.id == selectedParcel),
@@ -1600,7 +1696,12 @@ class _DataFormScreenState extends State<DataFormScreen> {
           initialValue: selectedParcel,
           items: [
             for (final parcel in available)
-              DropdownMenuItem(value: parcel.id, child: Text(parcel.name)),
+              DropdownMenuItem(
+                value: parcel.id,
+                child: Text(
+                  '${parcel.name} (${parcel.area.toStringAsFixed(1)} ha)',
+                ),
+              ),
           ],
           onChanged: (value) => setState(() => selectedParcel = value),
           validator:
@@ -1609,8 +1710,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
       ),
       const SizedBox(height: 20),
       FieldBlock(
-        label: 'Variedad',
-        help: 'Selecciona la variedad activa del catálogo.',
+        label: 'Cultivo y variedad',
+        help:
+            selectedVarietyDescription.isNotEmpty
+                ? selectedVarietyDays != null
+                    ? '$selectedVarietyDescription · Ciclo aprox. de $selectedVarietyDays días.'
+                    : selectedVarietyDescription
+                : 'Selecciona el cultivo y variedad que vas a sembrar en esta parcela.',
         child: DropdownButtonFormField<String>(
           isExpanded: true,
           initialValue: selectedVariety,
@@ -1618,7 +1724,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
             for (final variety in varieties)
               DropdownMenuItem(
                 value: '${variety['nombre']}',
-                child: Text('${variety['nombre']}'),
+                child: Text(_varietyDisplayLabel(store, variety)),
               ),
           ],
           onChanged: (value) => setState(() => selectedVariety = value!),
@@ -1628,16 +1734,81 @@ class _DataFormScreenState extends State<DataFormScreen> {
       ),
       const SizedBox(height: 20),
       FieldBlock(
-        label: 'Nombre del ciclo',
-        help: 'Opcional.',
-        child: TextFormField(controller: cycleNameController, maxLength: 100),
+        label: 'Nombre o temporada del ciclo',
+        help:
+            'Opcional. Identifica la etapa del año o campaña (ej. Otoño-Invierno 2026).',
+        child: TextFormField(
+          controller: cycleNameController,
+          maxLength: 100,
+          decoration: const InputDecoration(
+            hintText: 'Ej. Otoño-Invierno 2026 · Invernadero 1',
+          ),
+        ),
       ),
       const SizedBox(height: 20),
-      _dateField(
-        controller: cycleDateController,
-        label: 'Fecha de inicio',
-        help: 'Primera labor, incluida preparación del suelo.',
-        validationLabel: 'la fecha de inicio',
+      _fieldPair(
+        _dateField(
+          controller: cycleDateController,
+          label: 'Fecha de inicio',
+          help: 'Primera labor, incluida preparación del suelo.',
+          validationLabel: 'la fecha de inicio',
+        ),
+        FieldBlock(
+          label: 'Fecha estimada de cierre',
+          help:
+              selectedVarietyDays != null
+                  ? 'Opcional (aprox. $selectedVarietyDays días).'
+                  : 'Opcional. Fecha límite prevista.',
+          child: TextFormField(
+            controller: cycleEndDateController,
+            readOnly: true,
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) return null;
+              final start = _parseInputDate(cycleDateController.text);
+              final end = _parseInputDate(value);
+              if (start != null && end != null && end.isBefore(start)) {
+                return 'Debe ser posterior al inicio.';
+              }
+              return null;
+            },
+            onTap: () async {
+              final start =
+                  _parseInputDate(cycleDateController.text) ?? DateTime.now();
+              final current = _parseInputDate(cycleEndDateController.text);
+              final defaultInitial =
+                  current ??
+                  (selectedVarietyDays is int
+                      ? start.add(Duration(days: selectedVarietyDays))
+                      : start.add(const Duration(days: 120)));
+              final selected = await showDatePicker(
+                context: context,
+                initialDate:
+                    defaultInitial.isBefore(start) ? start : defaultInitial,
+                firstDate: start,
+                lastDate: DateTime(2200),
+              );
+              if (selected != null) {
+                setState(
+                  () => cycleEndDateController.text = formatDateInput(selected),
+                );
+              }
+            },
+            decoration: InputDecoration(
+              hintText: 'dd/mm/aaaa (opcional)',
+              prefixIcon: const Icon(Icons.event_available_outlined),
+              suffixIcon:
+                  cycleEndDateController.text.isNotEmpty
+                      ? IconButton(
+                        tooltip: 'Quitar fecha estimada',
+                        onPressed:
+                            () =>
+                                setState(() => cycleEndDateController.clear()),
+                        icon: const Icon(Icons.clear_rounded),
+                      )
+                      : const Icon(Icons.arrow_drop_down_rounded),
+            ),
+          ),
+        ),
       ),
       const SizedBox(height: 20),
       FieldBlock(
@@ -1664,7 +1835,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Meta de producción',
-        help: 'Se usará en el anillo de avance.',
+        help: 'Se usará en el anillo de avance del ciclo.',
         child: TextFormField(
           controller: cycleGoalController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1678,13 +1849,31 @@ class _DataFormScreenState extends State<DataFormScreen> {
       ),
       const SizedBox(height: 20),
       FieldBlock(
-        label: 'Observaciones',
-        help: 'Opcional.',
+        label: 'Descripción / observaciones del ciclo',
+        help:
+            'Opcional. Describe qué se sembrará, plan de manejo, riego o notas del ciclo.',
         child: TextFormField(
           controller: detailController,
           maxLines: 3,
           maxLength: 500,
-          decoration: const InputDecoration(hintText: 'Notas del ciclo'),
+          decoration: const InputDecoration(
+            hintText:
+                'Ej. Siembra con riego por goteo, acolchado plástico y fertilización programada',
+          ),
+        ),
+      ),
+      const SizedBox(height: 20),
+      Card(
+        child: SwitchListTile(
+          title: const Text('Iniciar ciclo al guardar'),
+          subtitle: Text(
+            startCycleImmediately
+                ? 'Pasará a estado ACTIVO de inmediato para habilitar cosechas, mermas y ventas.'
+                : 'Se guardará como PLANIFICADO hasta que lo inicies desde el detalle del ciclo.',
+          ),
+          value: startCycleImmediately,
+          onChanged:
+              (value) => setState(() => startCycleImmediately = value),
         ),
       ),
     ];
@@ -1935,7 +2124,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
             selectedVariety,
             'una variedad',
           );
-          await store.createResource(
+          createdResource = await store.createResource(
             'ciclos',
             body: {
               'parcelaId': _numericId(parcel.id, 'parcela'),
@@ -1945,6 +2134,8 @@ class _DataFormScreenState extends State<DataFormScreen> {
                       ? selectedVariety
                       : cycleNameController.text.trim(),
               'fechaInicio': _dateValue(cycleDateController),
+              if (cycleEndDateController.text.trim().isNotEmpty)
+                'fechaFin': _dateValue(cycleEndDateController),
               'superficieSembrada':
                   (parseDecimal(cycleAreaController.text) ?? 0).toString(),
               'metaProduccionKg': _number(cycleGoalController),
@@ -1952,6 +2143,10 @@ class _DataFormScreenState extends State<DataFormScreen> {
                 'observaciones': detailController.text.trim(),
             },
           );
+          final createdCycleId = createdResource['id']?.toString() ?? '';
+          if (startCycleImmediately && createdCycleId.isNotEmpty) {
+            await store.transitionCycle(createdCycleId, 'iniciar');
+          }
           break;
         case 'close':
           if (selectedCycleId == null) {

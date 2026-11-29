@@ -1984,7 +1984,8 @@ class CaptureHomeScreen extends StatelessWidget {
               for (final cycle in store.cycles.where(
                 (item) =>
                     item.status == CycleStatus.activo ||
-                    item.status == CycleStatus.suspendido,
+                    item.status == CycleStatus.suspendido ||
+                    item.status == CycleStatus.planificado,
               )) ...[
                 CycleCard(cycle: cycle, hideMoney: true),
                 const SizedBox(height: 12),
@@ -2674,6 +2675,10 @@ class CycleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = cycleStatusStyle(cycle.status);
+    final progress =
+        cycle.goalKg <= 0
+            ? 0.0
+            : (cycle.harvestedKg / cycle.goalKg).clamp(0.0, 1.0);
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -2681,6 +2686,7 @@ class CycleCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
@@ -2694,6 +2700,16 @@ class CycleCard extends StatelessWidget {
                           cycle.crop,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
+                        if (cycle.displayName.isNotEmpty)
+                          Text(
+                            cycle.displayName,
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodySmall?.copyWith(
+                              color: AppColors.green,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         Text('${cycle.parcel} · ${cycle.area} ha'),
                       ],
                     ),
@@ -2701,12 +2717,21 @@ class CycleCard extends StatelessWidget {
                   StatusPill(status.label, status.color, icon: status.icon),
                 ],
               ),
+              if (cycle.observations.trim().isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  cycle.observations.trim(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
               const SizedBox(height: 16),
               MiniBar(
                 label: 'Meta de producción',
                 value:
                     '${quantity.format(cycle.harvestedKg)} / ${quantity.format(cycle.goalKg)} kg',
-                progress: cycle.harvestedKg / cycle.goalKg,
+                progress: progress,
               ),
               if (!hideMoney) ...[
                 const Divider(height: 28),
@@ -2771,6 +2796,7 @@ class _CyclesScreenState extends State<CyclesScreen> {
                 for (final label in [
                   'Todos',
                   'Activos',
+                  'Suspendidos',
                   'Planificados',
                   'Finalizados',
                   'Cerrados',
@@ -2812,6 +2838,262 @@ class _CyclesScreenState extends State<CyclesScreen> {
   }
 }
 
+Future<void> _executeCycleTransition(
+  BuildContext context,
+  AppStore store,
+  FarmCycle cycle, {
+  required String action,
+  required String title,
+  required String message,
+  required String confirmLabel,
+  required String successMessage,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder:
+        (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(confirmLabel),
+            ),
+          ],
+        ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  try {
+    await store.transitionCycle(cycle.id, action);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(successMessage)));
+  } on ApiException catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(error.message)));
+  }
+}
+
+Future<void> _editCycleSheet(
+  BuildContext context,
+  AppStore store,
+  FarmCycle cycle,
+) async {
+  final formKey = GlobalKey<FormState>();
+  final nameCtrl = TextEditingController(text: cycle.name);
+  final goalCtrl = TextEditingController(
+    text: cycle.goalKg > 0 ? cycle.goalKg.toStringAsFixed(0) : '',
+  );
+  final areaCtrl = TextEditingController(text: cycle.area.toStringAsFixed(2));
+  final notesCtrl = TextEditingController(text: cycle.observations);
+  final canEditArea = cycle.status == CycleStatus.planificado;
+  var isSaving = false;
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder:
+        (sheetContext) => StatefulBuilder(
+          builder: (context, setModalState) {
+            final bottomInset = math.max(
+              MediaQuery.viewInsetsOf(sheetContext).bottom,
+              MediaQuery.viewPaddingOf(sheetContext).bottom,
+            );
+            return SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 24),
+                child: Form(
+                  key: formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Editar datos del ciclo',
+                        style: Theme.of(sheetContext).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${cycle.crop} · ${cycle.parcel}',
+                        style: Theme.of(
+                          sheetContext,
+                        ).textTheme.titleMedium?.copyWith(
+                          color: AppColors.green,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: nameCtrl,
+                        maxLength: 100,
+                        decoration: const InputDecoration(
+                          labelText: 'Nombre o temporada del ciclo',
+                          hintText: 'Ej. Otoño-Invierno 2026',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (canEditArea) ...[
+                        TextFormField(
+                          controller: areaCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Superficie sembrada',
+                            suffixText: 'ha',
+                          ),
+                          validator: (value) {
+                            final parsed = parseDecimal(value ?? '');
+                            if (parsed == null || parsed <= 0) {
+                              return 'Ingresa una superficie mayor que cero.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      TextFormField(
+                        controller: goalCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Meta de producción',
+                          suffixText: 'kg',
+                        ),
+                        validator: (value) {
+                          final parsed = parseDecimal(value ?? '');
+                          if (parsed == null || parsed <= 0) {
+                            return 'Ingresa una meta mayor que cero.';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: notesCtrl,
+                        maxLines: 3,
+                        maxLength: 500,
+                        decoration: const InputDecoration(
+                          labelText: 'Descripción / observaciones del ciclo',
+                          hintText:
+                              'Describe qué se siembra, manejo, riego o notas relevantes',
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed:
+                                  isSaving
+                                      ? null
+                                      : () => Navigator.pop(sheetContext),
+                              child: const Text('Cancelar'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed:
+                                  isSaving
+                                      ? null
+                                      : () async {
+                                        if (!formKey.currentState!.validate()) {
+                                          return;
+                                        }
+                                        setModalState(() => isSaving = true);
+                                        try {
+                                          await store.updateResource(
+                                            'ciclos/${cycle.id}',
+                                            body: {
+                                              'nombre': nameCtrl.text.trim(),
+                                              'metaProduccionKg':
+                                                  parseDecimal(goalCtrl.text) ??
+                                                  cycle.goalKg,
+                                              if (canEditArea)
+                                                'superficieSembrada':
+                                                    parseDecimal(
+                                                      areaCtrl.text,
+                                                    ) ??
+                                                    cycle.area,
+                                              'observaciones':
+                                                  notesCtrl.text.trim(),
+                                            },
+                                          );
+                                          if (!sheetContext.mounted) return;
+                                          Navigator.pop(sheetContext);
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Datos del ciclo actualizados.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        } on ApiException catch (error) {
+                                          if (sheetContext.mounted) {
+                                            ScaffoldMessenger.of(
+                                              sheetContext,
+                                            ).showSnackBar(
+                                              SnackBar(
+                                                content: Text(error.message),
+                                              ),
+                                            );
+                                          }
+                                        } finally {
+                                          if (sheetContext.mounted) {
+                                            setModalState(
+                                              () => isSaving = false,
+                                            );
+                                          }
+                                        }
+                                      },
+                              icon:
+                                  isSaving
+                                      ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                      : const Icon(Icons.save_outlined),
+                              label: Text(
+                                isSaving ? 'Guardando…' : 'Guardar cambios',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+  );
+  nameCtrl.dispose();
+  goalCtrl.dispose();
+  areaCtrl.dispose();
+  notesCtrl.dispose();
+}
+
 class CycleDetailScreen extends StatelessWidget {
   const CycleDetailScreen({required this.id, super.key});
 
@@ -2823,6 +3105,11 @@ class CycleDetailScreen extends StatelessWidget {
     final cycle = store.cycle(id);
     final status = cycleStatusStyle(cycle.status);
     final canSeeMoney = store.role != UserRole.capturista;
+    final isAdmin = store.role == UserRole.admin;
+    final isClosed =
+        cycle.status == CycleStatus.finalizado ||
+        cycle.status == CycleStatus.cerrado ||
+        cycle.status == CycleStatus.cancelado;
     return DefaultTabController(
       length: canSeeMoney ? 4 : 3,
       child: Scaffold(
@@ -2831,7 +3118,12 @@ class CycleDetailScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(cycle.crop),
-              Text(cycle.parcel, style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                cycle.displayName.isEmpty
+                    ? cycle.parcel
+                    : '${cycle.displayName} · ${cycle.parcel}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
           bottom: TabBar(
@@ -2844,24 +3136,179 @@ class CycleDetailScreen extends StatelessWidget {
             ],
           ),
           actions: [
-            if (store.role == UserRole.admin &&
-                cycle.status != CycleStatus.cerrado &&
-                cycle.status != CycleStatus.planificado)
-              IconButton(
-                tooltip: 'Cerrar ciclo',
-                onPressed: () => context.push('/form/close?cycle=${cycle.id}'),
-                icon: const Icon(Icons.lock_outline_rounded),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Center(
-                child: StatusPill(
-                  status.label,
-                  status.color,
-                  icon: status.icon,
-                ),
+            Center(
+              child: StatusPill(
+                status.label,
+                status.color,
+                icon: status.icon,
               ),
             ),
+            if (isAdmin)
+              PopupMenuButton<String>(
+                tooltip: 'Acciones del ciclo',
+                onSelected: (action) {
+                  switch (action) {
+                    case 'edit':
+                      _editCycleSheet(context, store, cycle);
+                      break;
+                    case 'start':
+                      _executeCycleTransition(
+                        context,
+                        store,
+                        cycle,
+                        action: 'iniciar',
+                        title: 'Iniciar ciclo de producción',
+                        message:
+                            'El ciclo pasará a estado ACTIVO, la parcela quedará EN USO y podrás registrar cosechas, mermas y ventas.',
+                        confirmLabel: 'Iniciar ciclo',
+                        successMessage: 'Ciclo iniciado y activado.',
+                      );
+                      break;
+                    case 'suspend':
+                      _executeCycleTransition(
+                        context,
+                        store,
+                        cycle,
+                        action: 'suspender',
+                        title: 'Suspender ciclo temporalmente',
+                        message:
+                            'El ciclo pasará a estado SUSPENDIDO. Podrás reanudarlo cuando las condiciones lo permitan.',
+                        confirmLabel: 'Suspender',
+                        successMessage: 'Ciclo suspendido.',
+                      );
+                      break;
+                    case 'resume':
+                      _executeCycleTransition(
+                        context,
+                        store,
+                        cycle,
+                        action: 'reanudar',
+                        title: 'Reanudar ciclo de producción',
+                        message:
+                            'El ciclo volverá a estado ACTIVO en ${cycle.parcel}.',
+                        confirmLabel: 'Reanudar ciclo',
+                        successMessage: 'Ciclo reanudado correctamente.',
+                      );
+                      break;
+                    case 'close':
+                      context.push('/form/close?cycle=${cycle.id}');
+                      break;
+                    case 'cancel':
+                      _executeCycleTransition(
+                        context,
+                        store,
+                        cycle,
+                        action: 'cancelar',
+                        title: 'Cancelar ciclo',
+                        message:
+                            'El ciclo se marcará como CANCELADO, quedará excluido de comparativos y liberará la parcela.',
+                        confirmLabel: 'Cancelar ciclo',
+                        successMessage: 'Ciclo cancelado.',
+                      );
+                      break;
+                    case 'reopen':
+                      _executeCycleTransition(
+                        context,
+                        store,
+                        cycle,
+                        action: 'reabrir',
+                        title: 'Reabrir ciclo cerrado',
+                        message:
+                            'El ciclo volverá a estado ACTIVO para permitir ajustes o registros adicionales.',
+                        confirmLabel: 'Reabrir ciclo',
+                        successMessage: 'Ciclo reabierto.',
+                      );
+                      break;
+                  }
+                },
+                itemBuilder:
+                    (_) => [
+                      if (!isClosed)
+                        const PopupMenuItem(
+                          value: 'edit',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.edit_outlined),
+                            title: Text('Editar datos del ciclo'),
+                          ),
+                        ),
+                      if (cycle.status == CycleStatus.planificado)
+                        const PopupMenuItem(
+                          value: 'start',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.play_arrow_rounded,
+                              color: AppColors.green,
+                            ),
+                            title: Text('Iniciar ciclo'),
+                          ),
+                        ),
+                      if (cycle.status == CycleStatus.activo)
+                        const PopupMenuItem(
+                          value: 'suspend',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.pause_circle_outline_rounded,
+                              color: AppColors.amber,
+                            ),
+                            title: Text('Suspender ciclo'),
+                          ),
+                        ),
+                      if (cycle.status == CycleStatus.suspendido)
+                        const PopupMenuItem(
+                          value: 'resume',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.play_circle_outline_rounded,
+                              color: AppColors.green,
+                            ),
+                            title: Text('Reanudar ciclo'),
+                          ),
+                        ),
+                      if (cycle.status == CycleStatus.activo ||
+                          cycle.status == CycleStatus.suspendido)
+                        const PopupMenuItem(
+                          value: 'close',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.lock_outline_rounded),
+                            title: Text('Finalizar ciclo'),
+                          ),
+                        ),
+                      if (!isClosed)
+                        const PopupMenuItem(
+                          value: 'cancel',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.cancel_outlined,
+                              color: AppColors.red,
+                            ),
+                            title: Text(
+                              'Cancelar ciclo',
+                              style: TextStyle(color: AppColors.red),
+                            ),
+                          ),
+                        ),
+                      if (isClosed)
+                        const PopupMenuItem(
+                          value: 'reopen',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.lock_open_rounded,
+                              color: AppColors.green,
+                            ),
+                            title: Text('Reabrir ciclo'),
+                          ),
+                        ),
+                    ],
+              )
+            else
+              const SizedBox(width: 12),
           ],
         ),
         body: SafeArea(
@@ -2888,11 +3335,18 @@ class _CycleSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
+    final isAdmin = store.role == UserRole.admin;
+    final canSeeMoney = store.role != UserRole.capturista;
+    final isClosed =
+        cycle.status == CycleStatus.finalizado ||
+        cycle.status == CycleStatus.cerrado ||
+        cycle.status == CycleStatus.cancelado;
     final progress =
         cycle.goalKg <= 0
             ? 0.0
             : (cycle.harvestedKg / cycle.goalKg).clamp(0, 1).toDouble();
     final financialMax = math.max(cycle.income, cycle.cost);
+    final availableForSaleKg = store.availableKg(cycle);
     final expenses =
         store.records
             .where(
@@ -2902,13 +3356,75 @@ class _CycleSummary extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
+        if (cycle.status == CycleStatus.planificado) ...[
+          const InfoBanner(
+            title: 'Ciclo planificado',
+            text:
+                'Este ciclo aún no se ha iniciado. Puedes registrar labores y gastos preparatorios, o iniciarlo para habilitar cosechas y ventas.',
+            tone: AppColors.blue,
+            icon: Icons.schedule_rounded,
+          ),
+          if (isAdmin) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed:
+                  () => _executeCycleTransition(
+                    context,
+                    store,
+                    cycle,
+                    action: 'iniciar',
+                    title: 'Iniciar ciclo de producción',
+                    message:
+                        'El ciclo pasará a estado ACTIVO y habilitará la captura de cosechas, mermas y ventas.',
+                    confirmLabel: 'Iniciar ciclo',
+                    successMessage: 'Ciclo iniciado y activado.',
+                  ),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Iniciar ciclo ahora'),
+            ),
+          ],
+          const SizedBox(height: 16),
+        ] else if (cycle.status == CycleStatus.suspendido) ...[
+          const InfoBanner(
+            title: 'Ciclo suspendido temporalmente',
+            text:
+                'El ciclo se encuentra pausado. Cuando estés listo para continuar la operación normal en la parcela, reanúdalo.',
+            tone: AppColors.amber,
+            icon: Icons.pause_circle_rounded,
+          ),
+          if (isAdmin) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed:
+                  () => _executeCycleTransition(
+                    context,
+                    store,
+                    cycle,
+                    action: 'reanudar',
+                    title: 'Reanudar ciclo de producción',
+                    message:
+                        'El ciclo volverá a estado ACTIVO en ${cycle.parcel}.',
+                    confirmLabel: 'Reanudar ciclo',
+                    successMessage: 'Ciclo reanudado correctamente.',
+                  ),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Reanudar ciclo'),
+            ),
+          ],
+          const SizedBox(height: 16),
+        ],
         HeroCard(
-          eyebrow: 'Resultado del ciclo',
-          value: money.format(cycle.profit),
+          eyebrow: canSeeMoney ? 'Resultado del ciclo' : 'Avance de cosecha',
+          value:
+              canSeeMoney
+                  ? money.format(cycle.profit)
+                  : '${quantity.format(cycle.harvestedKg)} kg',
           subtitle:
-              cycle.income == 0
-                  ? 'Aún sin ingresos registrados'
-                  : 'Margen ${(cycle.margin * 100).toStringAsFixed(2)}% · ROI ${(cycle.roi * 100).toStringAsFixed(2)}%',
+              canSeeMoney
+                  ? cycle.income == 0
+                      ? 'Aún sin ingresos registrados'
+                      : 'Margen ${(cycle.margin * 100).toStringAsFixed(2)}% · ROI ${(cycle.roi * 100).toStringAsFixed(2)}%'
+                  : 'Meta ${quantity.format(cycle.goalKg)} kg · ${cycle.parcel}',
           trailing: SizedBox(
             width: 66,
             height: 66,
@@ -2933,95 +3449,212 @@ class _CycleSummary extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
+        SectionTitle(
+          'Descripción del ciclo',
+          action:
+              isAdmin && !isClosed
+                  ? TextButton.icon(
+                    onPressed: () => _editCycleSheet(context, store, cycle),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Editar'),
+                  )
+                  : null,
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const IconBox(Icons.eco_rounded),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            cycle.displayName.isNotEmpty
+                                ? cycle.displayName
+                                : cycle.crop,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text(
+                            'Qué se siembra: ${cycle.crop} · ${cycle.parcel} (${cycle.area} ha)',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 24),
+                Text(
+                  'PLAN Y OBSERVACIONES DEL AGRICULTOR',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  cycle.observations.trim().isNotEmpty
+                      ? cycle.observations.trim()
+                      : 'Sin descripción registrada. ${isAdmin && !isClosed ? 'Toca «Editar» para detallar qué se siembra o el plan de manejo de este ciclo.' : ''}',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (cycle.startDate != null || cycle.endDate != null) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 6,
+                    children: [
+                      if (cycle.startDate != null)
+                        Text(
+                          'Inicio: ${shortDate.format(cycle.startDate!)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      if (cycle.endDate != null)
+                        Text(
+                          isClosed
+                              ? 'Cierre: ${shortDate.format(cycle.endDate!)}'
+                              : 'Cierre estimado: ${shortDate.format(cycle.endDate!)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      if (cycle.cycleDurationDays != null)
+                        Text(
+                          'Duración típica: ${cycle.cycleDurationDays} días',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
         const SectionTitle('Producción acumulada'),
         const SizedBox(height: 12),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
-            child: MiniBar(
-              label: 'Cosechado / meta',
-              value:
-                  '${quantity.format(cycle.harvestedKg)} / ${quantity.format(cycle.goalKg)} kg',
-              progress: progress,
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        const SectionTitle('Ingreso contra costo'),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
             child: Column(
               children: [
                 MiniBar(
-                  label: 'Ingreso',
-                  value: money.format(cycle.income),
-                  progress: financialMax == 0 ? 0 : cycle.income / financialMax,
+                  label: 'Cosechado / meta',
+                  value:
+                      '${quantity.format(cycle.harvestedKg)} / ${quantity.format(cycle.goalKg)} kg',
+                  progress: progress,
                 ),
-                const SizedBox(height: 16),
-                MiniBar(
-                  label: 'Costo',
-                  value: money.format(cycle.cost),
-                  progress: financialMax == 0 ? 0 : cycle.cost / financialMax,
-                  color: AppColors.earth,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        const SectionTitle('Gastos registrados'),
-        const SizedBox(height: 12),
-        if (expenses.isEmpty)
-          const EmptyState(
-            title: 'Sin gastos registrados',
-            message: 'Los gastos de este ciclo aparecerán aquí.',
-            actionLabel: 'Entendido',
-            onAction: _noop,
-          )
-        else
-          Card(
-            child: Column(
-              children: [
-                for (final expense in expenses)
-                  ListTile(
-                    leading: const IconBox(Icons.receipt_long_rounded),
-                    title: Text(
-                      resolveExpenseCategoryName(
-                        store,
-                        expense.sourceData['categoriaId'],
+                const Divider(height: 28),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _SummaryMetric(
+                        label: 'COSECHADO',
+                        value: '${quantity.format(cycle.harvestedKg)} kg',
                       ),
                     ),
-                    subtitle: Text(
-                      [
-                        if (expense.detail.isNotEmpty) expense.detail,
-                        shortDate.format(expense.date),
-                      ].join(' · '),
+                    Expanded(
+                      child: _SummaryMetric(
+                        label: 'MERMA POSCOSECHA',
+                        value: '${quantity.format(cycle.postHarvestLossKg)} kg',
+                      ),
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(money.format(expense.value ?? 0)),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right_rounded, size: 20),
-                      ],
+                    Expanded(
+                      child: _SummaryMetric(
+                        label: 'DISPONIBLE VENTA',
+                        value: '${quantity.format(availableForSaleKg)} kg',
+                      ),
                     ),
-                    onTap:
-                        () => showRecordDetailSheet(
-                          context,
-                          store,
-                          expense,
-                          onEdit:
-                              () => _editRecentRecord(context, store, expense),
-                          onDelete:
-                              () =>
-                                  _deleteRecentRecord(context, store, expense),
-                        ),
-                  ),
+                  ],
+                ),
               ],
             ),
           ),
+        ),
+        if (canSeeMoney) ...[
+          const SizedBox(height: 20),
+          const SectionTitle('Ingreso contra costo'),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  MiniBar(
+                    label: 'Ingreso',
+                    value: money.format(cycle.income),
+                    progress:
+                        financialMax == 0 ? 0 : cycle.income / financialMax,
+                  ),
+                  const SizedBox(height: 16),
+                  MiniBar(
+                    label: 'Costo',
+                    value: money.format(cycle.cost),
+                    progress: financialMax == 0 ? 0 : cycle.cost / financialMax,
+                    color: AppColors.earth,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const SectionTitle('Gastos registrados'),
+          const SizedBox(height: 12),
+          if (expenses.isEmpty)
+            const EmptyState(
+              title: 'Sin gastos registrados',
+              message: 'Los gastos de este ciclo aparecerán aquí.',
+              actionLabel: 'Entendido',
+              onAction: _noop,
+            )
+          else
+            Card(
+              child: Column(
+                children: [
+                  for (final expense in expenses)
+                    ListTile(
+                      leading: const IconBox(Icons.receipt_long_rounded),
+                      title: Text(
+                        resolveExpenseCategoryName(
+                          store,
+                          expense.sourceData['categoriaId'],
+                        ),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (expense.detail.isNotEmpty) expense.detail,
+                          shortDate.format(expense.date),
+                        ].join(' · '),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(money.format(expense.value ?? 0)),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.chevron_right_rounded, size: 20),
+                        ],
+                      ),
+                      onTap:
+                          () => showRecordDetailSheet(
+                            context,
+                            store,
+                            expense,
+                            onEdit:
+                                () => _editRecentRecord(context, store, expense),
+                            onDelete:
+                                () => _deleteRecentRecord(
+                                  context,
+                                  store,
+                                  expense,
+                                ),
+                          ),
+                    ),
+                ],
+              ),
+            ),
+        ],
         const SizedBox(height: 20),
         const SectionTitle('Ficha del ciclo'),
         const SizedBox(height: 12),
@@ -3029,25 +3662,75 @@ class _CycleSummary extends StatelessWidget {
           child: Column(
             children: [
               ListTile(
+                leading: const IconBox(Icons.grass_rounded),
+                title: const Text('Cultivo y variedad'),
+                trailing: Text(cycle.crop),
+              ),
+              if (cycle.displayName.isNotEmpty)
+                ListTile(
+                  leading: const IconBox(Icons.label_outline_rounded),
+                  title: const Text('Temporada / nombre'),
+                  trailing: Text(cycle.displayName),
+                ),
+              ListTile(
+                leading: const IconBox(Icons.landscape_rounded),
+                title: const Text('Parcela'),
+                trailing: Text(cycle.parcel),
+              ),
+              ListTile(
                 leading: const IconBox(Icons.square_foot_rounded),
-                title: const Text('Superficie'),
+                title: const Text('Superficie sembrada'),
                 trailing: Text('${cycle.area} ha'),
               ),
+              if (cycle.startDate != null)
+                ListTile(
+                  leading: const IconBox(Icons.calendar_today_rounded),
+                  title: const Text('Fecha de inicio'),
+                  trailing: Text(shortDate.format(cycle.startDate!)),
+                ),
+              if (cycle.endDate != null)
+                ListTile(
+                  leading: const IconBox(Icons.event_available_rounded),
+                  title: Text(
+                    isClosed ? 'Fecha de cierre' : 'Fecha límite / estimada',
+                  ),
+                  trailing: Text(shortDate.format(cycle.endDate!)),
+                ),
               ListTile(
                 leading: const IconBox(Icons.scale_rounded),
-                title: const Text('Cosechado'),
+                title: const Text('Cosechado bruto'),
                 trailing: Text('${quantity.format(cycle.harvestedKg)} kg'),
               ),
+              if (cycle.postHarvestLossKg > 0 || cycle.fieldLossKg > 0)
+                ListTile(
+                  leading: const IconBox(Icons.compost_rounded),
+                  title: const Text('Merma (poscosecha / campo)'),
+                  trailing: Text(
+                    '${quantity.format(cycle.postHarvestLossKg)} / ${quantity.format(cycle.fieldLossKg)} kg',
+                  ),
+                ),
               ListTile(
-                leading: const IconBox(Icons.payments_rounded),
-                title: const Text('Costo por kg'),
-                trailing: Text(moneyExact.format(cycle.costPerKg)),
+                leading: const IconBox(Icons.inventory_2_rounded),
+                title: const Text('Disponible para venta'),
+                trailing: Text('${quantity.format(availableForSaleKg)} kg'),
               ),
-              ListTile(
-                leading: const IconBox(Icons.sell_rounded),
-                title: const Text('Precio promedio'),
-                trailing: Text(moneyExact.format(cycle.pricePerKg)),
-              ),
+              if (canSeeMoney) ...[
+                ListTile(
+                  leading: const IconBox(Icons.local_shipping_rounded),
+                  title: const Text('Vendido acumulado'),
+                  trailing: Text('${quantity.format(cycle.soldKg)} kg'),
+                ),
+                ListTile(
+                  leading: const IconBox(Icons.payments_rounded),
+                  title: const Text('Costo por kg'),
+                  trailing: Text(moneyExact.format(cycle.costPerKg)),
+                ),
+                ListTile(
+                  leading: const IconBox(Icons.sell_rounded),
+                  title: const Text('Precio promedio'),
+                  trailing: Text(moneyExact.format(cycle.pricePerKg)),
+                ),
+              ],
             ],
           ),
         ),
@@ -3073,7 +3756,9 @@ class _CycleField extends StatelessWidget {
             .toList();
     final locked =
         cycle.status == CycleStatus.finalizado ||
-        cycle.status == CycleStatus.cerrado;
+        cycle.status == CycleStatus.cerrado ||
+        cycle.status == CycleStatus.cancelado;
+    final isPlanned = cycle.status == CycleStatus.planificado;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
@@ -3081,34 +3766,52 @@ class _CycleField extends StatelessWidget {
           const InfoBanner(
             title: 'Captura bloqueada',
             text:
-                'Este ciclo está finalizado. Los cobros pendientes siguen disponibles.',
+                'Este ciclo está finalizado o cerrado. Los cobros pendientes siguen disponibles.',
             tone: AppColors.amber,
             icon: Icons.lock_rounded,
           )
-        else
+        else ...[
+          if (isPlanned) ...[
+            const InfoBanner(
+              title: 'Ciclo en estado Planificado',
+              text:
+                  'Puedes registrar actividades preparatorias (como preparación de suelo). Para registrar cosechas o mermas, primero inicia el ciclo en la pestaña Resumen.',
+              tone: AppColors.blue,
+              icon: Icons.info_outline_rounded,
+            ),
+            const SizedBox(height: 16),
+          ],
+          const SectionTitle('Registrar en campo'),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               ActionChip(
                 avatar: const Icon(Icons.agriculture_rounded, size: 18),
-                label: const Text('Actividad'),
+                label: const Text('Registrar actividad'),
                 onPressed:
                     () => context.push('/form/activity?cycle=${cycle.id}'),
               ),
               ActionChip(
                 avatar: const Icon(Icons.inventory_2_rounded, size: 18),
-                label: const Text('Cosecha'),
+                label: const Text('Registrar cosecha'),
                 onPressed:
-                    () => context.push('/form/harvest?cycle=${cycle.id}'),
+                    isPlanned
+                        ? null
+                        : () => context.push('/form/harvest?cycle=${cycle.id}'),
               ),
               ActionChip(
                 avatar: const Icon(Icons.compost_rounded, size: 18),
-                label: const Text('Merma'),
-                onPressed: () => context.push('/form/loss?cycle=${cycle.id}'),
+                label: const Text('Registrar merma'),
+                onPressed:
+                    isPlanned
+                        ? null
+                        : () => context.push('/form/loss?cycle=${cycle.id}'),
               ),
             ],
           ),
+        ],
         const SizedBox(height: 20),
         const SectionTitle('Movimientos de campo'),
         const SizedBox(height: 12),
@@ -3172,6 +3875,11 @@ class _CycleMoney extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final role = store.role;
+    final locked =
+        cycle.status == CycleStatus.finalizado ||
+        cycle.status == CycleStatus.cerrado ||
+        cycle.status == CycleStatus.cancelado;
+    final isPlanned = cycle.status == CycleStatus.planificado;
     final expenses =
         store.records
             .where(
@@ -3214,27 +3922,32 @@ class _CycleMoney extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed:
-                    () => context.push('/form/expense?cycle=${cycle.id}'),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Gasto'),
+        if (!locked) ...[
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed:
+                      () => context.push('/form/expense?cycle=${cycle.id}'),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Registrar gasto'),
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => context.push('/form/sale?cycle=${cycle.id}'),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Venta'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed:
+                      isPlanned
+                          ? null
+                          : () => context.push('/form/sale?cycle=${cycle.id}'),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Registrar venta'),
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
         const SizedBox(height: 20),
         const SectionTitle('Movimientos financieros'),
         const SizedBox(height: 12),

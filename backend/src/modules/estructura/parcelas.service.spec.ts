@@ -335,4 +335,29 @@ describe('ParcelasService (RN-037, RN-041, RN-068, ADR-002)', () => {
       service.actualizarParcela(10, 10, { estado: EstadoParcela.DISPONIBLE }),
     ).rejects.toThrow(DomainError);
   });
+
+  it('debe rechazar con 400 PETICION_INVALIDA si la nueva parcela supera la superficie disponible del predio', async () => {
+    mockPrismaService.empresa.findUnique.mockResolvedValue({
+      id: 10,
+      deletedAt: null,
+      plan: { nombre: 'Productor', maxParcelas: 10 },
+    });
+    mockPrismaService.parcela.count.mockResolvedValue(2);
+    mockPrismaService.predio.findFirst.mockResolvedValue({
+      id: 1,
+      empresaId: 10,
+      superficieTotal: 10.0,
+    });
+    mockPrismaService.parcela.findMany.mockResolvedValue([
+      { superficie: 6.0 },
+      { superficie: 2.5 },
+    ]);
+
+    await expect(
+      service.crearParcela(10, {
+        ...dtoParcela,
+        superficie: 2.0,
+      }),
+    ).rejects.toThrow(DomainError);
+  });
 });

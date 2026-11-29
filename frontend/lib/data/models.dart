@@ -24,6 +24,17 @@ class FarmCycle {
     required this.goalKg,
     this.parcelId,
     this.varietyId,
+    this.name = '',
+    this.cropName = '',
+    this.varietyName = '',
+    this.cycleDurationDays,
+    this.startDate,
+    this.endDate,
+    this.closedAt,
+    this.observations = '',
+    this.postHarvestLossKg = 0,
+    this.fieldLossKg = 0,
+    this.soldKg = 0,
   });
 
   final String id;
@@ -37,7 +48,27 @@ class FarmCycle {
   final double goalKg;
   final String? parcelId;
   final String? varietyId;
+  final String name;
+  final String cropName;
+  final String varietyName;
+  final int? cycleDurationDays;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final DateTime? closedAt;
+  final String observations;
+  double postHarvestLossKg;
+  double fieldLossKg;
+  double soldKg;
 
+  String get displayName =>
+      name.trim().isNotEmpty &&
+              name.trim().toLowerCase() != crop.trim().toLowerCase() &&
+              name.trim().toLowerCase() != varietyName.trim().toLowerCase()
+          ? name.trim()
+          : '';
+
+  double get netHarvestedKg =>
+      (harvestedKg - postHarvestLossKg).clamp(0, double.infinity);
   double get profit => income - cost;
   double get margin => income == 0 ? 0 : profit / income;
   double get roi => cost == 0 ? 0 : profit / cost;

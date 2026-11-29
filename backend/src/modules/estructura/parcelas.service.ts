@@ -83,6 +83,40 @@ export class ParcelasService {
         'El predio especificado no existe o no pertenece a su empresa',
       );
 
+      // 2.b Validar que la superficie de la parcela no exceda la superficie disponible del predio
+      if (
+        predio.superficieTotal !== undefined &&
+        predio.superficieTotal !== null
+      ) {
+        const parcelasDelPredio =
+          (await tx.parcela.findMany({
+            where: {
+              predioId: dto.predioId,
+              deletedAt: null,
+            },
+            select: { superficie: true },
+          })) ?? [];
+        const superficieOcupada = parcelasDelPredio.reduce(
+          (acc, p) => acc + Number(p.superficie),
+          0,
+        );
+        const superficieTotalPredio = Number(predio.superficieTotal);
+        if (
+          superficieOcupada + Number(dto.superficie) >
+          superficieTotalPredio + 1e-6
+        ) {
+          const disponible = Math.max(
+            0,
+            superficieTotalPredio - superficieOcupada,
+          );
+          throw new DomainError(
+            CodigoError.PETICION_INVALIDA,
+            `La superficie de la parcela (${dto.superficie} ha) excede la superficie disponible del predio (${disponible.toFixed(2)} ha disponibles de ${superficieTotalPredio.toFixed(2)} ha)`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+
       // 3. Validar tipo de suelo si se especifica
       if (dto.tipoSueloId) {
         const tipoSuelo = await tx.tipoSuelo.findUnique({
@@ -225,6 +259,7 @@ export class ParcelasService {
       dto.estado !== EstadoParcela.INACTIVA;
 
     const targetPredioId = dto.predioId ?? parcelaActual.predioId;
+    let targetPredio = parcelaActual.predio;
 
     if (dto.predioId && dto.predioId !== parcelaActual.predioId) {
       const nuevoPredio = await this.prisma.predio.findFirst({
@@ -234,6 +269,41 @@ export class ParcelasService {
         nuevoPredio,
         'El nuevo predio especificado no existe o no pertenece a su empresa',
       );
+      targetPredio = nuevoPredio;
+    }
+
+    const nuevaSuperficie =
+      dto.superficie !== undefined
+        ? Number(dto.superficie)
+        : Number(parcelaActual.superficie);
+    if (
+      (dto.superficie !== undefined ||
+        (dto.predioId && dto.predioId !== parcelaActual.predioId)) &&
+      targetPredio?.superficieTotal !== undefined &&
+      targetPredio?.superficieTotal !== null
+    ) {
+      const otrasParcelas =
+        (await this.prisma.parcela.findMany({
+          where: {
+            predioId: targetPredioId,
+            deletedAt: null,
+            id: { not: parcelaId },
+          },
+          select: { superficie: true },
+        })) ?? [];
+      const ocupadaPorOtras = otrasParcelas.reduce(
+        (acc, p) => acc + Number(p.superficie),
+        0,
+      );
+      const superficieTotalPredio = Number(targetPredio.superficieTotal);
+      if (ocupadaPorOtras + nuevaSuperficie > superficieTotalPredio + 1e-6) {
+        const disponible = Math.max(0, superficieTotalPredio - ocupadaPorOtras);
+        throw new DomainError(
+          CodigoError.PETICION_INVALIDA,
+          `La superficie de la parcela (${nuevaSuperficie} ha) excede la superficie disponible del predio (${disponible.toFixed(2)} ha disponibles de ${superficieTotalPredio.toFixed(2)} ha)`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
     }
 
     if (dto.nombre) {
