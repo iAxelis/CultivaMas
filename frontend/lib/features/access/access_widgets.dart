@@ -33,7 +33,7 @@ class AccessScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.green,
       body: SafeArea(
-        bottom: false,
+        bottom: true,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

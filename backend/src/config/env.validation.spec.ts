@@ -425,5 +425,26 @@ describe('envValidationSchema (Bloques 2 y 3)', () => {
         expect(resConAccount.error).toBeUndefined();
       });
     });
+
+    it('debe validar opciones de conexión SSL y límite de pool para nube', () => {
+      const valido = envValidationSchema.validate({
+        NODE_ENV: 'development',
+        DATABASE_URL: 'mysql://root:pass@localhost:3306/db',
+        JWT_SECRET: validSecret,
+        JWT_REFRESH_SECRET: validSecret,
+        DB_SSL: 'no-verify',
+        DB_CONNECTION_LIMIT: 4,
+      });
+      expect(valido.error).toBeUndefined();
+
+      const invalido = envValidationSchema.validate({
+        NODE_ENV: 'development',
+        DATABASE_URL: 'mysql://root:pass@localhost:3306/db',
+        JWT_SECRET: validSecret,
+        JWT_REFRESH_SECRET: validSecret,
+        DB_SSL: 'invalido',
+      });
+      expect(invalido.error).toBeDefined();
+    });
   });
 });

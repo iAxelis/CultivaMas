@@ -20,8 +20,34 @@ class AppStore extends ChangeNotifier {
   String? startupError;
   String? dataError;
   bool isLoadingData = false;
+  bool _staticCatalogsLoaded = false;
+  int _sessionEpoch = 0;
+  int _requestSeq = 0;
+  int _activeFetchCount = 0;
+  final Map<String, int> _keyVersion = {};
   Map<String, dynamic>? companyProfile;
   final Map<String, List<Map<String, dynamic>>> catalogs = {};
+  final Map<String, List<Map<String, dynamic>>> _workspaceRaw = {
+    'cycles': const [],
+    'activities': const [],
+    'expenses': const [],
+    'harvests': const [],
+    'losses': const [],
+    'sales': const [],
+    'properties': const [],
+    'parcels': const [],
+    'clients': const [],
+    'suppliers': const [],
+    'expenseCategories': const [],
+    'crops': const [],
+    'activityTypes': const [],
+    'soilTypes': const [],
+    'units': const [],
+    'lossReasons': const [],
+    'varieties': const [],
+    'users': const [],
+    'audit': const [],
+  };
 
   static const permissions = [
     'empresa:administrar',
@@ -126,157 +152,320 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> loadWorkspace() async {
+  Future<void> loadWorkspace({bool forceCatalogs = false}) async {
     if (!isAuthenticated) return;
+    final includeStaticCatalogs = forceCatalogs || !_staticCatalogsLoaded;
+    final keys = <String>{
+      if (role == UserRole.admin) '__company__',
+      if (role != UserRole.capturista) '__alerts__',
+      'cycles',
+      if (role != UserRole.contador) 'activities',
+      'expenses',
+      if (role == UserRole.capturista || role == UserRole.admin) ...[
+        'harvests',
+        'losses',
+      ],
+      if (role != UserRole.capturista) ...['sales', 'clients', 'suppliers'],
+      if (role == UserRole.admin) ...[
+        'properties',
+        'parcels',
+        'users',
+        'audit',
+      ],
+      'expenseCategories',
+      if (includeStaticCatalogs) ...[
+        'crops',
+        'activityTypes',
+        'soilTypes',
+        'units',
+        'lossReasons',
+      ],
+    };
+    await _fetchWorkspaceKeys(keys, loadVarieties: includeStaticCatalogs);
+  }
+
+  Future<void> _refreshForMutation(String path) async {
+    if (!isAuthenticated) return;
+    final cleanPath = path.split('?').first.replaceAll(RegExp(r'^/+'), '');
+    final resource = cleanPath.split('/').first;
+    final isAdmin = role == UserRole.admin;
+    final isCapturista = role == UserRole.capturista;
+    final canManagePartners = !isCapturista;
+    final canViewSales = !isCapturista;
+    final canViewActivities = role != UserRole.contador;
+
+    final keys = switch (resource) {
+      'clientes' => <String>{
+        if (canManagePartners) 'clients',
+        if (isAdmin) 'audit',
+      },
+      'proveedores' => <String>{
+        if (canManagePartners) 'suppliers',
+        if (isAdmin) 'audit',
+      },
+      'usuarios' => <String>{if (isAdmin) 'users', if (isAdmin) 'audit'},
+      'empresas' => <String>{if (isAdmin) '__company__', if (isAdmin) 'audit'},
+      'catalogos' => <String>{'expenseCategories', if (isAdmin) 'audit'},
+      'predios' => <String>{
+        if (isAdmin) 'properties',
+        if (isAdmin) 'parcels',
+        if (isAdmin) 'audit',
+      },
+      'parcelas' => <String>{if (isAdmin) 'parcels', if (isAdmin) 'audit'},
+      'actividades' => <String>{
+        if (canViewActivities) 'activities',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      'gastos' => <String>{
+        'expenses',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      'cosechas' => <String>{
+        if (isCapturista || isAdmin) 'harvests',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      'mermas' => <String>{
+        if (isCapturista || isAdmin) 'losses',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      'ventas' || 'cobros' => <String>{
+        if (canViewSales) 'sales',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      'ciclos' => <String>{
+        'cycles',
+        if (isAdmin) 'parcels',
+        if (!isCapturista) '__alerts__',
+        if (isAdmin) 'audit',
+      },
+      _ => null,
+    };
+
+    if (keys == null) {
+      await loadWorkspace();
+      return;
+    }
+    await _fetchWorkspaceKeys(keys, loadVarieties: false);
+  }
+
+  Future<void> _fetchWorkspaceKeys(
+    Set<String> keys, {
+    required bool loadVarieties,
+  }) async {
+    if (!isAuthenticated || keys.isEmpty) return;
+    final epoch = _sessionEpoch;
+    final seq = ++_requestSeq;
+    _activeFetchCount++;
     isLoadingData = true;
     dataError = null;
     notifyListeners();
     try {
-      final isAdmin = role == UserRole.admin;
-      final isCapturista = role == UserRole.capturista;
-      final canManagePartners = !isCapturista;
-      final canViewSales = !isCapturista;
-      final canViewActivities = !const {UserRole.contador}.contains(role);
       final companyFuture =
-          isAdmin
+          keys.contains('__company__')
               ? _backendRepository.read('empresas/mi-empresa')
-              : Future<Map<String, dynamic>?>.value(null);
+              : null;
       final alertsFuture =
-          !isCapturista
+          keys.contains('__alerts__')
               ? _backendRepository.read(
                 'reportes/alertas',
                 queryParameters: const {'page': 1, 'limit': 100},
               )
-              : Future<Map<String, dynamic>?>.value(null);
+              : null;
 
-      final requests = <String, Future<List<Map<String, dynamic>>>>{
-        'cycles': _backendRepository.list(
-          'ciclos',
-          queryParameters: const {'page': 1, 'limit': 100},
-        ),
-        'activities':
-            canViewActivities
-                ? _backendRepository.list(
+      final listRequestFactories =
+          <String, Future<List<Map<String, dynamic>>> Function()>{
+            'cycles':
+                () => _backendRepository.list(
+                  'ciclos',
+                  queryParameters: const {'page': 1, 'limit': 100},
+                ),
+            'activities':
+                () => _backendRepository.list(
                   'actividades',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'expenses': _backendRepository.list(
-          'gastos',
-          queryParameters: const {'page': 1, 'limit': 100},
-        ),
-        'harvests':
-            isCapturista || isAdmin
-                ? _backendRepository.list(
+                ),
+            'expenses':
+                () => _backendRepository.list(
+                  'gastos',
+                  queryParameters: const {'page': 1, 'limit': 100},
+                ),
+            'harvests':
+                () => _backendRepository.list(
                   'cosechas',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'losses':
-            isCapturista || isAdmin
-                ? _backendRepository.list(
+                ),
+            'losses':
+                () => _backendRepository.list(
                   'mermas',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'sales':
-            canViewSales
-                ? _backendRepository.list(
+                ),
+            'sales':
+                () => _backendRepository.list(
                   'ventas',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'properties':
-            isAdmin
-                ? _backendRepository.list('predios')
-                : Future.value(const []),
-        'parcels':
-            isAdmin
-                ? _backendRepository.list('parcelas')
-                : Future.value(const []),
-        'clients':
-            canManagePartners
-                ? _backendRepository.list(
+                ),
+            'properties': () => _backendRepository.list('predios'),
+            'parcels': () => _backendRepository.list('parcelas'),
+            'clients':
+                () => _backendRepository.list(
                   'clientes',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'suppliers':
-            canManagePartners
-                ? _backendRepository.list(
+                ),
+            'suppliers':
+                () => _backendRepository.list(
                   'proveedores',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-        'expenseCategories': _backendRepository.list(
-          'catalogos/categorias-gasto',
-        ),
-        'crops': _backendRepository.list('catalogos/cultivos'),
-        'activityTypes': _backendRepository.list('catalogos/tipos-actividad'),
-        'soilTypes': _backendRepository.list('catalogos/tipos-suelo'),
-        'units': _backendRepository.list('catalogos/unidades-medida'),
-        'lossReasons': _backendRepository.list('catalogos/motivos-merma'),
-        'users':
-            isAdmin
-                ? _backendRepository.list('usuarios')
-                : Future.value(const []),
-        'audit':
-            isAdmin
-                ? _backendRepository.list(
+                ),
+            'expenseCategories':
+                () => _backendRepository.list('catalogos/categorias-gasto'),
+            'crops': () => _backendRepository.list('catalogos/cultivos'),
+            'activityTypes':
+                () => _backendRepository.list('catalogos/tipos-actividad'),
+            'soilTypes': () => _backendRepository.list('catalogos/tipos-suelo'),
+            'units': () => _backendRepository.list('catalogos/unidades-medida'),
+            'lossReasons':
+                () => _backendRepository.list('catalogos/motivos-merma'),
+            'users': () => _backendRepository.list('usuarios'),
+            'audit':
+                () => _backendRepository.list(
                   'auditoria',
                   queryParameters: const {'page': 1, 'limit': 100},
-                )
-                : Future.value(const []),
-      };
+                ),
+          };
 
+      List<Map<String, dynamic>>? fetchedVarieties;
+      final activeListKeys = keys.where(listRequestFactories.containsKey);
       final results = await Future.wait(
-        requests.entries.map(
-          (entry) async => MapEntry(entry.key, await entry.value),
-        ),
+        activeListKeys.map((key) async {
+          final rows = await listRequestFactories[key]!();
+          if (key == 'crops' && loadVarieties) {
+            final varietyGroups = await Future.wait(
+              rows.map(
+                (crop) => _backendRepository.list(
+                  'catalogos/cultivos/${_id(crop['id'])}/variedades',
+                ),
+              ),
+            );
+            fetchedVarieties =
+                varietyGroups.expand((group) => group).toList();
+          }
+          return MapEntry(key, rows);
+        }),
       );
-      final data = Map<String, List<Map<String, dynamic>>>.fromEntries(results);
-      companyProfile = await companyFuture;
-      _loadAlerts(await alertsFuture);
-      final varietyGroups = await Future.wait(
-        data['crops']!.map(
-          (crop) => _backendRepository.list(
-            'catalogos/cultivos/${_id(crop['id'])}/variedades',
-          ),
-        ),
-      );
-      data['varieties'] = varietyGroups.expand((group) => group).toList();
-      catalogs
-        ..clear()
-        ..addEntries(
-          [
-            'expenseCategories',
-            'crops',
-            'activityTypes',
-            'soilTypes',
-            'units',
-            'lossReasons',
-            'varieties',
-          ].map((key) => MapEntry(key, data[key]!)),
+
+      final companyResult =
+          companyFuture != null ? await companyFuture : null;
+      final alertsResult = alertsFuture != null ? await alertsFuture : null;
+
+      if (_sessionEpoch != epoch || !isAuthenticated) return;
+
+      final updatedKeys = <String>{};
+      for (final entry in results) {
+        final prevSeq = _keyVersion[entry.key] ?? 0;
+        if (seq >= prevSeq) {
+          _keyVersion[entry.key] = seq;
+          _workspaceRaw[entry.key] = entry.value;
+          updatedKeys.add(entry.key);
+        }
+      }
+
+      if (fetchedVarieties != null) {
+        final prevVarSeq = _keyVersion['varieties'] ?? 0;
+        if (seq >= prevVarSeq) {
+          _keyVersion['varieties'] = seq;
+          _workspaceRaw['varieties'] = fetchedVarieties!;
+          updatedKeys.add('varieties');
+          _staticCatalogsLoaded = true;
+        }
+      }
+
+      if (companyResult != null &&
+          seq >= (_keyVersion['__company__'] ?? 0)) {
+        _keyVersion['__company__'] = seq;
+        companyProfile = companyResult;
+      }
+      if (alertsResult != null && seq >= (_keyVersion['__alerts__'] ?? 0)) {
+        _keyVersion['__alerts__'] = seq;
+        _loadAlerts(alertsResult);
+      }
+
+      const catalogKeys = [
+        'expenseCategories',
+        'crops',
+        'activityTypes',
+        'soilTypes',
+        'units',
+        'lossReasons',
+        'varieties',
+      ];
+      if (catalogs.isEmpty || updatedKeys.any(catalogKeys.contains)) {
+        catalogs
+          ..clear()
+          ..addEntries(
+            catalogKeys.map((key) => MapEntry(key, _workspaceRaw[key]!)),
+          );
+      }
+
+      if (updatedKeys.contains('properties') ||
+          updatedKeys.contains('parcels')) {
+        _loadProperties(
+          _workspaceRaw['properties']!,
+          _workspaceRaw['parcels']!,
         );
-      _loadProperties(data['properties']!, data['parcels']!);
-      _loadPartners(clients, data['clients']!, 'Cliente');
-      _loadPartners(suppliers, data['suppliers']!, 'Proveedor');
-      _loadUsers(data['users']!);
-      _loadRecords(data);
-      _loadSales(data['sales']!, data['units']!);
-      _loadCycles(
-        data['cycles']!,
-        data['expenses']!,
-        data['sales']!,
-        data['harvests']!,
-        data['units']!,
-        data['varieties']!,
-      );
-      _loadAudit(data['audit']!);
+      }
+      if (updatedKeys.contains('clients')) {
+        _loadPartners(clients, _workspaceRaw['clients']!, 'Cliente');
+      }
+      if (updatedKeys.contains('suppliers')) {
+        _loadPartners(suppliers, _workspaceRaw['suppliers']!, 'Proveedor');
+      }
+      if (updatedKeys.contains('users')) {
+        _loadUsers(_workspaceRaw['users']!);
+      }
+      if (updatedKeys.any(
+        const {'activities', 'expenses', 'harvests', 'losses'}.contains,
+      )) {
+        _loadRecords(_workspaceRaw);
+      }
+      if (updatedKeys.contains('sales') || updatedKeys.contains('units')) {
+        _loadSales(_workspaceRaw['sales']!, _workspaceRaw['units']!);
+      }
+      if (updatedKeys.any(
+        const {
+          'cycles',
+          'expenses',
+          'sales',
+          'harvests',
+          'units',
+          'varieties',
+          'properties',
+          'parcels',
+        }.contains,
+      )) {
+        _loadCycles(
+          _workspaceRaw['cycles']!,
+          _workspaceRaw['expenses']!,
+          _workspaceRaw['sales']!,
+          _workspaceRaw['harvests']!,
+          _workspaceRaw['units']!,
+          _workspaceRaw['varieties']!,
+        );
+      }
+      if (updatedKeys.contains('audit')) {
+        _loadAudit(_workspaceRaw['audit']!);
+      }
     } on ApiException catch (error) {
-      dataError = error.message;
+      if (_sessionEpoch == epoch) {
+        dataError = error.message;
+      }
     } finally {
-      isLoadingData = false;
+      _activeFetchCount = (_activeFetchCount - 1).clamp(0, 999);
+      isLoadingData = _activeFetchCount > 0;
       notifyListeners();
     }
   }
@@ -286,7 +475,7 @@ class AppStore extends ChangeNotifier {
     required Map<String, Object?> body,
   }) async {
     final result = await _backendRepository.create(path, body: body);
-    await loadWorkspace();
+    await _refreshForMutation(path);
     return result;
   }
 
@@ -295,13 +484,13 @@ class AppStore extends ChangeNotifier {
     required Map<String, Object?> body,
   }) async {
     final result = await _backendRepository.update(path, body: body);
-    await loadWorkspace();
+    await _refreshForMutation(path);
     return result;
   }
 
   Future<void> deleteResource(String path) async {
     await _backendRepository.delete(path);
-    await loadWorkspace();
+    await _refreshForMutation(path);
   }
 
   Future<List<Map<String, dynamic>>> listResource(
@@ -338,15 +527,17 @@ class AppStore extends ChangeNotifier {
 
   Future<void> cancelSale(Sale sale) async {
     await _backendRepository.patchAction('ventas/${sale.id}/cancelar');
-    await loadWorkspace();
+    await _refreshForMutation('ventas/${sale.id}/cancelar');
   }
 
   Future<void> annulPayment(String id) async {
-    await _backendRepository.patchAction('cobros/cobros/$id/anular');
-    await loadWorkspace();
+    await _backendRepository.patchAction('cobros/$id/anular');
+    await _refreshForMutation('cobros/$id/anular');
   }
 
   void _clearWorkspace() {
+    _sessionEpoch++;
+    _keyVersion.clear();
     properties.clear();
     clients.clear();
     suppliers.clear();
@@ -358,6 +549,10 @@ class AppStore extends ChangeNotifier {
     sales.clear();
     records.clear();
     catalogs.clear();
+    _staticCatalogsLoaded = false;
+    for (final key in _workspaceRaw.keys.toList()) {
+      _workspaceRaw[key] = const [];
+    }
     companyProfile = null;
     dataError = null;
   }
@@ -640,8 +835,9 @@ class AppStore extends ChangeNotifier {
       ..addAll(
         rows.map(
           (row) => AuditEntry(
-            title: _text(row['accion'], fallback: 'Actividad auditada'),
-            detail: '${_text(row['entidad'])} · ${_text(row['entidadId'])}',
+            title: _humanizeAuditAction(_text(row['accion'])),
+            detail:
+                '${_humanizeEntityName(_text(row['entidad']))} #${_text(row['entidadId'])}',
             ip: _text(row['direccionIp']),
             date: _date(row['createdAt']),
             before: row['valoresAnteriores']?.toString(),
@@ -664,14 +860,14 @@ class AppStore extends ChangeNotifier {
                   'INFORMATIVA' => 'Informativa',
                   _ => 'Informativa',
                 },
-                title: _text(row['codigo'], fallback: 'Alerta'),
+                title: _humanizeCode(_text(row['codigo'], fallback: 'Alerta')),
                 detail: _text(
                   row['mensaje'],
                   fallback: 'Revisa el registro relacionado.',
                 ),
                 observed: _text(row['observado']),
                 threshold: _text(row['umbral']),
-                referenceType: _text(row['referenciaTipo']),
+                referenceType: _humanizeEntityName(_text(row['referenciaTipo'])),
                 referenceId:
                     row['referenciaId'] == null
                         ? null
@@ -983,3 +1179,43 @@ CycleStatus _cycleStatus(Object? value) => switch (value) {
   _ =>
     throw const ApiException('La API devolvió un estado de ciclo desconocido.'),
 };
+
+String _humanizeAuditAction(String raw) => switch (raw.toUpperCase()) {
+  'CREAR' => 'Registro creado',
+  'ACTUALIZAR' => 'Registro actualizado',
+  'ELIMINAR' => 'Registro dado de baja',
+  'CERRAR_CICLO' => 'Ciclo cerrado',
+  'FINALIZAR_CICLO' => 'Ciclo finalizado',
+  'REABRIR_CICLO' => 'Ciclo reabierto',
+  'SUSPENDER_CICLO' => 'Ciclo suspendido',
+  'REANUDAR_CICLO' => 'Ciclo reanudado',
+  'CANCELAR_VENTA' => 'Venta cancelada',
+  'ANULAR_COBRO' => 'Cobro anulado',
+  '' => 'Actividad auditada',
+  _ => _humanizeCode(raw),
+};
+
+String _humanizeEntityName(String raw) => switch (raw.toLowerCase()) {
+  'ciclo' || 'ciclo_produccion' => 'Ciclo',
+  'venta' => 'Venta',
+  'cobro' || 'cobro_venta' => 'Cobro',
+  'gasto' => 'Gasto',
+  'actividad' => 'Actividad',
+  'cosecha' => 'Cosecha',
+  'merma' => 'Merma',
+  'parcela' => 'Parcela',
+  'predio' => 'Predio',
+  'cliente' => 'Cliente',
+  'proveedor' => 'Proveedor',
+  'usuario' => 'Usuario',
+  'empresa' => 'Empresa',
+  '' => '',
+  _ => _humanizeCode(raw),
+};
+
+String _humanizeCode(String raw) {
+  final cleaned = raw.trim().replaceAll('_', ' ');
+  if (cleaned.isEmpty) return 'Alerta';
+  final lower = cleaned.toLowerCase();
+  return '${lower[0].toUpperCase()}${lower.substring(1)}';
+}

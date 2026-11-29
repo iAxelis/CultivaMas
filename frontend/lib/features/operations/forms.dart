@@ -279,14 +279,14 @@ class _DataFormScreenState extends State<DataFormScreen> {
   }
 
   String get title => switch (widget.type) {
-    'cycle' => 'Nuevo ciclo · F-07',
-    'close' => 'Cerrar ciclo · F-14',
-    'activity' => 'Registrar actividad · F-08',
-    'expense' => 'Registrar gasto · F-09',
-    'harvest' => 'Registrar cosecha · F-10',
-    'loss' => 'Registrar merma · F-11',
-    'sale' => 'Nueva venta · F-12',
-    'payment' => 'Registrar cobro · F-13',
+    'cycle' => 'Nuevo ciclo',
+    'close' => 'Finalizar ciclo',
+    'activity' => 'Registrar actividad',
+    'expense' => 'Registrar gasto',
+    'harvest' => 'Registrar cosecha',
+    'loss' => 'Registrar merma',
+    'sale' => 'Nueva venta',
+    'payment' => 'Registrar cobro',
     _ => 'Nuevo registro',
   };
 
@@ -399,7 +399,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
         key: formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
           children: [
             if (locked) ...[
               const InfoBanner(
@@ -1681,6 +1681,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
         label: 'Observaciones',
         help: 'Opcional.',
         child: TextFormField(
+          controller: detailController,
           maxLines: 3,
           maxLength: 500,
           decoration: const InputDecoration(hintText: 'Notas del ciclo'),
@@ -1691,6 +1692,10 @@ class _DataFormScreenState extends State<DataFormScreen> {
 
   List<Widget> _closeFields(AppStore store) {
     final cycle = store.cycle(cycleId!);
+    final hasUnpaidSales = store.sales.any(
+      (sale) =>
+          sale.cycleId == cycle.id && !sale.cancelled && sale.paid < sale.total,
+    );
     return [
       HeroCard(
         eyebrow: 'Resultado al cierre',
@@ -1699,17 +1704,27 @@ class _DataFormScreenState extends State<DataFormScreen> {
             'Margen ${(cycle.margin * 100).toStringAsFixed(2)}% · ROI ${(cycle.roi * 100).toStringAsFixed(2)}%',
       ),
       const SizedBox(height: 20),
-      const InfoBanner(
-        title: 'Hay ventas sin cobrar',
+      InfoBanner(
+        title:
+            hasUnpaidSales
+                ? 'Hay ventas con saldo pendiente'
+                : 'Cierre de producción del ciclo',
         text:
-            'Cerrar el ciclo bloquea la captura, pero los cobros seguirán permitidos.',
-        tone: AppColors.amber,
-        icon: Icons.warning_rounded,
+            'Finalizar el ciclo bloquea nuevas capturas de campo y gastos, pero los cobros pendientes seguirán permitidos.',
+        tone: hasUnpaidSales ? AppColors.amber : AppColors.blue,
+        icon: hasUnpaidSales ? Icons.warning_rounded : Icons.info_rounded,
+      ),
+      const SizedBox(height: 20),
+      _dateField(
+        controller: dateController,
+        label: 'Fecha de finalización',
+        help: 'Fecha en la que concluye el ciclo.',
+        validationLabel: 'la fecha de finalización',
       ),
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Motivo de cierre',
-        help: 'Quedará registrado en la auditoría.',
+        help: 'Quedará registrado en la bitácora.',
         child: DropdownButtonFormField<String>(
           isExpanded: true,
           initialValue: closeReason,
@@ -1730,12 +1745,17 @@ class _DataFormScreenState extends State<DataFormScreen> {
 
   Future<void> _save(AppStore store) async {
     if (isSaving) return;
-    if (!formKey.currentState!.validate()) return;
+    final isFormValid = formKey.currentState!.validate();
     final validationMessage = _validationMessage(store);
-    if (validationMessage != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(validationMessage)));
+    if (!isFormValid || validationMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            validationMessage ??
+                'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
+          ),
+        ),
+      );
       return;
     }
     if (!_canSave(store)) {

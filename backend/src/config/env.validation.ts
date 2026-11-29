@@ -19,6 +19,19 @@ export const envValidationSchema = Joi.object({
     .description(
       'Permite recuperacion de clave publica RSA en MySQL/MariaDB (solo desarrollo/pruebas, prohibido en production)',
     ),
+  DB_SSL: Joi.string()
+    .valid('true', 'false', 'no-verify')
+    .default('false')
+    .description('Habilita conexión TLS/SSL contra MySQL en la nube'),
+  DB_SSL_REJECT_UNAUTHORIZED: Joi.boolean()
+    .optional()
+    .description('Controla validación de certificado CA cuando DB_SSL=true'),
+  DB_CONNECTION_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .max(100)
+    .optional()
+    .description('Límite máximo de conexiones en el pool MariaDB/MySQL'),
   JWT_SECRET: Joi.string()
     .min(64)
     .required()

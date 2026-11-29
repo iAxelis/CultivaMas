@@ -36,11 +36,22 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
   String? selectedPropertyId;
   String selectedSoilType = '';
   bool active = true;
+  bool showPassword = false;
   bool isSaving = false;
   bool _initialized = false;
   final formKey = GlobalKey<FormState>();
 
   double? get _areaValue => parseDecimal(area.text);
+
+  double _maxParcelArea(FarmProperty property) {
+    if (!_isEditing) return property.availableArea;
+    for (final parcel in property.parcels) {
+      if (parcel.id == widget.recordId) {
+        return property.availableArea + parcel.area;
+      }
+    }
+    return property.availableArea;
+  }
 
   @override
   void didChangeDependencies() {
@@ -55,6 +66,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             name.text = item.name;
             area.text = item.area.toString();
             detail.text = item.location;
+            selectedPropertyId = item.id;
             break;
           }
         }
@@ -102,7 +114,6 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             active = user.active;
             break;
           }
-          break;
         }
     }
   }
@@ -123,9 +134,9 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
   }
 
   String get title => switch (widget.type) {
-    'property' => _isEditing ? 'Editar predio' : 'Nuevo predio · F-03',
-    'parcel' => _isEditing ? 'Editar parcela' : 'Nueva parcela · F-04',
-    'user' => _isEditing ? 'Editar usuario' : 'Nuevo usuario · F-02',
+    'property' => _isEditing ? 'Editar predio' : 'Nuevo predio',
+    'parcel' => _isEditing ? 'Editar parcela' : 'Nueva parcela',
+    'user' => _isEditing ? 'Editar usuario' : 'Nuevo usuario',
     'client' => _isEditing ? 'Editar cliente' : 'Nuevo cliente',
     'supplier' => _isEditing ? 'Editar proveedor' : 'Nuevo proveedor',
     _ => 'Nuevo registro',
@@ -156,6 +167,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             ? int.tryParse('${quotas['usuariosActivos']}') ?? store.users.length
             : store.users.length;
     final hasUserQuota = maxUsers > 0 && activeUsers < maxUsers;
+    final maxParcelArea = property == null ? 0.0 : _maxParcelArea(property);
     if (widget.type == 'parcel' && property == null) {
       return Scaffold(
         appBar: AppBar(title: Text(title)),
@@ -163,7 +175,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
           title: 'Primero crea un predio',
           message: 'Las parcelas deben pertenecer a un predio existente.',
           actionLabel: 'Crear predio',
-          onAction: () => context.push('/form/property'),
+          onAction: () => context.push('/catalog-form/property'),
         ),
       );
     }
@@ -176,16 +188,21 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
               isSaving
                   ? null
                   : () {
-                    if (!formKey.currentState!.validate()) return;
+                    final isValid = formKey.currentState!.validate();
                     final message = _validationMessage(
                       store,
                       property,
                       hasUserQuota,
                     );
-                    if (message != null) {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(SnackBar(content: Text(message)));
+                    if (!isValid || message != null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            message ??
+                                'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
+                          ),
+                        ),
+                      );
                       return;
                     }
                     _save(store, property);
@@ -197,7 +214,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
         key: formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
           children: [
             if (widget.type == 'parcel') ...[
               InfoBanner(
@@ -206,7 +223,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
                 text:
                     'La suma de parcelas no puede superar ${property.area.toStringAsFixed(1)} ha.',
                 tone:
-                    parsedArea > property.availableArea
+                    parsedArea > maxParcelArea
                         ? AppColors.red
                         : AppColors.green,
                 icon: Icons.square_foot_rounded,
@@ -412,9 +429,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
         FieldBlock(
           label: 'Superficie',
           help:
-              widget.type == 'parcel'
-                  ? 'No puede superar ${property.availableArea.toStringAsFixed(1)} ha disponibles.'
-                  : 'Superficie total del predio.',
+              'No puede superar ${_maxParcelArea(property).toStringAsFixed(1)} ha disponibles.',
           child: TextFormField(
             controller: area,
             onChanged: (_) => setState(() {}),
@@ -424,7 +439,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
               if (parsed == null || parsed <= 0) {
                 return 'La superficie debe ser mayor que cero.';
               }
-              if (parsed > property.availableArea && !_isEditing) {
+              if (parsed > _maxParcelArea(property)) {
                 return 'Supera la superficie disponible.';
               }
               return null;
@@ -432,9 +447,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             decoration: InputDecoration(
               suffixText: 'ha',
               errorText:
-                  widget.type == 'parcel' &&
-                          (parseDecimal(area.text) ?? 0) >
-                              property.availableArea
+                  (parseDecimal(area.text) ?? 0) > _maxParcelArea(property)
                       ? 'Supera la superficie disponible'
                       : null,
             ),
@@ -539,9 +552,21 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             child: TextFormField(
               controller: password,
               onChanged: (_) => setState(() {}),
-              obscureText: true,
-              decoration: const InputDecoration(
+              obscureText: !showPassword,
+              decoration: InputDecoration(
                 hintText: 'Contraseña temporal',
+                suffixIcon: IconButton(
+                  tooltip:
+                      showPassword
+                          ? 'Ocultar contraseña'
+                          : 'Mostrar contraseña',
+                  onPressed: () => setState(() => showPassword = !showPassword),
+                  icon: Icon(
+                    showPassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                ),
               ),
               validator:
                   (value) =>
@@ -551,6 +576,19 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             ),
           ),
         ],
+        const SizedBox(height: 20),
+        FieldBlock(
+          label: 'Teléfono (opcional)',
+          help: 'Ingresa los 10 dígitos del número celular o fijo.',
+          child: TextFormField(
+            controller: phone,
+            keyboardType: TextInputType.phone,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 10,
+            decoration: const InputDecoration(hintText: '9511234567'),
+            validator: validatePhoneNumber,
+          ),
+        ),
         const SizedBox(height: 20),
         FieldBlock(
           label: 'Rol',
@@ -590,31 +628,14 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
       ];
     }
     return [
-      const FieldBlock(
-        label: 'ID',
-        help: 'Se genera automáticamente al guardar.',
-        child: TextField(
-          enabled: false,
-          decoration: InputDecoration(hintText: 'Autogenerado'),
-        ),
-      ),
-      const SizedBox(height: 20),
-      const FieldBlock(
-        label: 'Empresa ID',
-        help: 'Tenant actual del registro.',
-        child: TextField(
-          enabled: false,
-          decoration: InputDecoration(hintText: '1'),
-        ),
-      ),
-      const SizedBox(height: 20),
       FieldBlock(
         label: 'RFC',
-        help: 'Opcional, máximo 13 caracteres.',
+        help: 'Opcional, 12 o 13 caracteres.',
         child: TextFormField(
           controller: rfc,
+          textCapitalization: TextCapitalization.characters,
           maxLength: 13,
-          decoration: const InputDecoration(hintText: 'RFC'),
+          decoration: const InputDecoration(hintText: 'Ej. XAXX010101000'),
           validator: (value) {
             final valueText = (value ?? '').trim().toUpperCase();
             if (valueText.isEmpty) return null;
@@ -629,7 +650,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
         builder: (context, constraints) {
           final phoneField = FieldBlock(
             label: 'Teléfono',
-            help: 'Opcional.',
+            help: 'Opcional, 10 dígitos.',
             child: TextFormField(
               controller: phone,
               keyboardType: TextInputType.phone,
@@ -669,7 +690,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
       if (widget.type == 'client')
         FieldBlock(
           label: 'Tipo de cliente',
-          help: 'Valor por defecto: OTRO.',
+          help: 'Clasificación comercial del comprador.',
           child: DropdownButtonFormField<String>(
             initialValue: clientType,
             items: const [
@@ -702,6 +723,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
           help: 'Opcional, máximo 300 caracteres.',
           child: TextFormField(
             controller: address,
+            maxLength: 300,
             decoration: const InputDecoration(hintText: 'Dirección completa'),
           ),
         ),

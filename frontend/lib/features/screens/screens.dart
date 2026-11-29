@@ -35,17 +35,34 @@ Future<void> _downloadReport(
     final dot = filename.lastIndexOf('.');
     final extension = dot > 0 ? filename.substring(dot + 1) : format;
     final name = dot > 0 ? filename.substring(0, dot) : filename;
-    await FileSaver.instance.saveFile(
-      name: name,
-      bytes: file.bytes,
-      fileExtension: extension,
-      mimeType: switch (format) {
-        'pdf' => MimeType.pdf,
-        'xlsx' => MimeType.microsoftExcel,
-        'csv' => MimeType.csv,
-        _ => MimeType.other,
-      },
-    );
+    final mimeType = switch (format) {
+      'pdf' => MimeType.pdf,
+      'xlsx' => MimeType.microsoftExcel,
+      'csv' => MimeType.csv,
+      _ => MimeType.other,
+    };
+    try {
+      await FileSaver.instance.saveToDownloads(
+        name: name,
+        bytes: file.bytes,
+        fileExtension: extension,
+        mimeType: mimeType,
+      );
+    } on UnsupportedError {
+      await FileSaver.instance.saveFile(
+        name: name,
+        bytes: file.bytes,
+        fileExtension: extension,
+        mimeType: mimeType,
+      );
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Reporte guardado en Descargas ($name.$extension).'),
+        ),
+      );
+    }
   } on ApiException catch (error) {
     if (context.mounted) {
       ScaffoldMessenger.of(
@@ -306,6 +323,8 @@ class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
   final password = TextEditingController();
   final confirmation = TextEditingController();
   final apiClient = ApiClient();
+  bool showNewPassword = false;
+  bool showConfirmPassword = false;
   bool isSaving = false;
 
   @override
@@ -372,42 +391,76 @@ class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Restablecer contraseña')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Text(
-            'Ingresa el token del correo y elige una contraseña nueva. El enlace vence a los 15 minutos.',
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            controller: token,
-            decoration: const InputDecoration(
-              labelText: 'Token o enlace de recuperación',
+      body: SafeArea(
+        bottom: true,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
+          children: [
+            const Text(
+              'Ingresa el código o enlace que recibiste por correo y escribe tu nueva contraseña. El enlace vence a los 15 minutos.',
             ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: password,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Nueva contraseña',
-              helperText: 'Mínimo 6 caracteres.',
+            const SizedBox(height: 20),
+            TextField(
+              controller: token,
+              decoration: const InputDecoration(
+                labelText: 'Código o enlace de recuperación',
+                prefixIcon: Icon(Icons.key_rounded),
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: confirmation,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Confirmar contraseña',
+            const SizedBox(height: 16),
+            TextField(
+              controller: password,
+              obscureText: !showNewPassword,
+              decoration: InputDecoration(
+                labelText: 'Nueva contraseña',
+                helperText: 'Mínimo 6 caracteres.',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  tooltip:
+                      showNewPassword
+                          ? 'Ocultar contraseña'
+                          : 'Mostrar contraseña',
+                  onPressed:
+                      () => setState(() => showNewPassword = !showNewPassword),
+                  icon: Icon(
+                    showNewPassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: isSaving ? null : _submit,
-            child: Text(isSaving ? 'Guardando…' : 'Restablecer contraseña'),
-          ),
-        ],
+            const SizedBox(height: 16),
+            TextField(
+              controller: confirmation,
+              obscureText: !showConfirmPassword,
+              decoration: InputDecoration(
+                labelText: 'Confirmar nueva contraseña',
+                prefixIcon: const Icon(Icons.verified_user_outlined),
+                suffixIcon: IconButton(
+                  tooltip:
+                      showConfirmPassword
+                          ? 'Ocultar contraseña'
+                          : 'Mostrar contraseña',
+                  onPressed:
+                      () => setState(
+                        () => showConfirmPassword = !showConfirmPassword,
+                      ),
+                  icon: Icon(
+                    showConfirmPassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: isSaving ? null : _submit,
+              child: Text(isSaving ? 'Guardando…' : 'Restablecer contraseña'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -467,6 +520,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final apiClient = ApiClient();
     var codeSent = false;
     var isSubmittingRecovery = false;
+    var showRecoveryPassword = false;
+    var showRecoveryConfirm = false;
     String? dialogError;
     await showDialog<void>(
       context: context,
@@ -507,18 +562,52 @@ class _LoginScreenState extends State<LoginScreen> {
                           const SizedBox(height: 12),
                           TextField(
                             controller: password,
-                            obscureText: true,
-                            decoration: const InputDecoration(
+                            obscureText: !showRecoveryPassword,
+                            decoration: InputDecoration(
                               labelText: 'Nueva contraseña',
                               helperText: 'Mínimo 6 caracteres.',
+                              suffixIcon: IconButton(
+                                tooltip:
+                                    showRecoveryPassword
+                                        ? 'Ocultar contraseña'
+                                        : 'Mostrar contraseña',
+                                onPressed:
+                                    () => setDialogState(
+                                      () =>
+                                          showRecoveryPassword =
+                                              !showRecoveryPassword,
+                                    ),
+                                icon: Icon(
+                                  showRecoveryPassword
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                ),
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
                           TextField(
                             controller: confirmation,
-                            obscureText: true,
-                            decoration: const InputDecoration(
+                            obscureText: !showRecoveryConfirm,
+                            decoration: InputDecoration(
                               labelText: 'Confirmar contraseña',
+                              suffixIcon: IconButton(
+                                tooltip:
+                                    showRecoveryConfirm
+                                        ? 'Ocultar contraseña'
+                                        : 'Mostrar contraseña',
+                                onPressed:
+                                    () => setDialogState(
+                                      () =>
+                                          showRecoveryConfirm =
+                                              !showRecoveryConfirm,
+                                    ),
+                                icon: Icon(
+                                  showRecoveryConfirm
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -675,6 +764,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Form(
             key: formKey,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextFormField(
                   enabled: !isLoading,
@@ -1824,7 +1914,7 @@ class CaptureHomeScreen extends StatelessWidget {
       current: 'capture',
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/form/activity'),
-        icon: const AppGlyph(AppGlyphType.add, color: Colors.white),
+        icon: const Icon(Icons.add_rounded),
         label: const Text('Nuevo registro'),
       ),
       body: RefreshIndicator(
@@ -1958,6 +2048,24 @@ class CaptureHomeScreen extends StatelessWidget {
                           hideMoney: store.role == UserRole.capturista,
                           canEdit: store.canEditRecord(record),
                           canDelete: store.canDeleteRecord(record),
+                          onView:
+                              () => showRecordDetailSheet(
+                                context,
+                                store,
+                                record,
+                                onEdit:
+                                    () => _editRecentRecord(
+                                      context,
+                                      store,
+                                      record,
+                                    ),
+                                onDelete:
+                                    () => _deleteRecentRecord(
+                                      context,
+                                      store,
+                                      record,
+                                    ),
+                              ),
                           onEdit:
                               () => _editRecentRecord(context, store, record),
                           onDelete:
@@ -2107,6 +2215,7 @@ class _RecentRecordCard extends StatelessWidget {
     required this.hideMoney,
     required this.canEdit,
     required this.canDelete,
+    required this.onView,
     required this.onEdit,
     required this.onDelete,
     required this.onAttachments,
@@ -2116,6 +2225,7 @@ class _RecentRecordCard extends StatelessWidget {
   final bool hideMoney;
   final bool canEdit;
   final bool canDelete;
+  final VoidCallback onView;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onAttachments;
@@ -2130,17 +2240,12 @@ class _RecentRecordCard extends StatelessWidget {
             ? null
             : record.unit == 'MXN'
             ? money.format(record.value)
-            : '${quantity.format(record.value)} kg';
+            : '${quantity.format(record.value)} ${record.unit ?? 'kg'}';
     return Card(
       elevation: 1,
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap:
-            canEdit
-                ? onEdit
-                : record.attachmentEntityPath != null
-                ? onAttachments
-                : null,
+        onTap: canEdit ? onEdit : onView,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -2569,58 +2674,55 @@ class CycleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = cycleStatusStyle(cycle.status);
-    return Hero(
-      tag: 'cycle-${cycle.id}',
-      child: Card(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => context.push('/cycles/${cycle.id}'),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => context.push('/cycles/${cycle.id}'),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const IconBox(Icons.grass_rounded),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          cycle.crop,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text('${cycle.parcel} · ${cycle.area} ha'),
+                      ],
+                    ),
+                  ),
+                  StatusPill(status.label, status.color, icon: status.icon),
+                ],
+              ),
+              const SizedBox(height: 16),
+              MiniBar(
+                label: 'Meta de producción',
+                value:
+                    '${quantity.format(cycle.harvestedKg)} / ${quantity.format(cycle.goalKg)} kg',
+                progress: cycle.harvestedKg / cycle.goalKg,
+              ),
+              if (!hideMoney) ...[
+                const Divider(height: 28),
                 Row(
                   children: [
-                    const IconBox(Icons.grass_rounded),
-                    const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            cycle.crop,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          Text('${cycle.parcel} · ${cycle.area} ha'),
-                        ],
+                      child: _Metric(
+                        label: cycle.profit >= 0 ? 'Ganancia' : 'Pérdida',
+                        value: money.format(cycle.profit),
                       ),
                     ),
-                    StatusPill(status.label, status.color, icon: status.icon),
+                    const Icon(Icons.chevron_right_rounded),
                   ],
                 ),
-                const SizedBox(height: 16),
-                MiniBar(
-                  label: 'Meta de producción',
-                  value:
-                      '${quantity.format(cycle.harvestedKg)} / ${quantity.format(cycle.goalKg)} kg',
-                  progress: cycle.harvestedKg / cycle.goalKg,
-                ),
-                if (!hideMoney) ...[
-                  const Divider(height: 28),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _Metric(
-                          label: cycle.profit >= 0 ? 'Ganancia' : 'Pérdida',
-                          value: money.format(cycle.profit),
-                        ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded),
-                    ],
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -2798,7 +2900,7 @@ class _CycleSummary extends StatelessWidget {
             )
             .toList();
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         HeroCard(
           eyebrow: 'Resultado del ciclo',
@@ -2885,14 +2987,37 @@ class _CycleSummary extends StatelessWidget {
                 for (final expense in expenses)
                   ListTile(
                     leading: const IconBox(Icons.receipt_long_rounded),
-                    title: Text(expense.title),
+                    title: Text(
+                      resolveExpenseCategoryName(
+                        store,
+                        expense.sourceData['categoriaId'],
+                      ),
+                    ),
                     subtitle: Text(
                       [
                         if (expense.detail.isNotEmpty) expense.detail,
                         shortDate.format(expense.date),
                       ].join(' · '),
                     ),
-                    trailing: Text(money.format(expense.value ?? 0)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(money.format(expense.value ?? 0)),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.chevron_right_rounded, size: 20),
+                      ],
+                    ),
+                    onTap:
+                        () => showRecordDetailSheet(
+                          context,
+                          store,
+                          expense,
+                          onEdit:
+                              () => _editRecentRecord(context, store, expense),
+                          onDelete:
+                              () =>
+                                  _deleteRecentRecord(context, store, expense),
+                        ),
                   ),
               ],
             ),
@@ -2939,10 +3064,9 @@ class _CycleField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
     final records =
-        context
-            .watch<AppStore>()
-            .records
+        store.records
             .where(
               (record) => record.cycleId == cycle.id && record.kind != 'Gasto',
             )
@@ -2951,7 +3075,7 @@ class _CycleField extends StatelessWidget {
         cycle.status == CycleStatus.finalizado ||
         cycle.status == CycleStatus.cerrado;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         if (locked)
           const InfoBanner(
@@ -3015,11 +3139,21 @@ class _CycleField extends StatelessWidget {
                     ),
                     trailing:
                         record.value == null
-                            ? null
+                            ? const Icon(Icons.chevron_right_rounded, size: 20)
                             : Text(
                               '${quantity.format(record.value)} ${record.unit ?? ''}'
                                   .trim(),
                             ),
+                    onTap:
+                        () => showRecordDetailSheet(
+                          context,
+                          store,
+                          record,
+                          onEdit:
+                              () => _editRecentRecord(context, store, record),
+                          onDelete:
+                              () => _deleteRecentRecord(context, store, record),
+                        ),
                   ),
               ],
             ),
@@ -3058,7 +3192,7 @@ class _CycleMoney extends StatelessWidget {
       );
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         Row(
           children: [
@@ -3121,14 +3255,37 @@ class _CycleMoney extends StatelessWidget {
                       Icons.receipt_long_rounded,
                       color: AppColors.earth,
                     ),
-                    title: Text(expense.title),
+                    title: Text(
+                      resolveExpenseCategoryName(
+                        store,
+                        expense.sourceData['categoriaId'],
+                      ),
+                    ),
                     subtitle: Text(
                       [
                         if (expense.detail.isNotEmpty) expense.detail,
                         shortDate.format(expense.date),
                       ].join(' · '),
                     ),
-                    trailing: Text(money.format(expense.value ?? 0)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(money.format(expense.value ?? 0)),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.chevron_right_rounded, size: 20),
+                      ],
+                    ),
+                    onTap:
+                        () => showRecordDetailSheet(
+                          context,
+                          store,
+                          expense,
+                          onEdit:
+                              () => _editRecentRecord(context, store, expense),
+                          onDelete:
+                              () =>
+                                  _deleteRecentRecord(context, store, expense),
+                        ),
                   ),
                 for (final sale in sales)
                   ListTile(
@@ -3140,6 +3297,7 @@ class _CycleMoney extends StatelessWidget {
                       '${sale.client} · ${quantity.format(sale.kg)} kg',
                     ),
                     trailing: Text(money.format(sale.total)),
+                    onTap: () => context.push('/sales/${sale.id}'),
                   ),
               ],
             ),
@@ -3173,7 +3331,7 @@ class _CycleHistory extends StatelessWidget {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       itemCount: records.length,
       itemBuilder: (context, index) {
         final record = records[index];
@@ -3346,7 +3504,7 @@ class SaleDetailScreen extends StatelessWidget {
       body: SafeArea(
         bottom: true,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
           children: [
             HeroCard(
               eyebrow: 'Total de la venta',
@@ -3657,40 +3815,75 @@ class RecordsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final records = store.records;
+    final hideMoney = store.role == UserRole.capturista;
     return AppShell(
       title: 'Mi bitácora',
       current: 'records',
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
         children: [
-          Card(
-            child: Column(
-              children: [
-                for (final record in records)
-                  ListTile(
-                    leading: IconBox(_recordIcon(record.kind)),
-                    title: Text(record.title),
-                    subtitle: Text(
-                      record.kind == 'Gasto'
-                          ? '${record.detail.split('·').first} · Importe restringido'
-                          : record.detail,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          DateFormat('dd MMM', 'es_MX').format(record.date),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        if (store.canEditRecord(record) ||
-                            store.canDeleteRecord(record) ||
-                            record.attachmentEntityPath != null)
+          if (records.isEmpty)
+            EmptyState(
+              title: 'Sin registros en la bitácora',
+              message: 'Tus movimientos capturados aparecerán aquí.',
+              actionLabel: 'Capturar movimiento',
+              onAction: () => context.push('/capture'),
+            )
+          else
+            Card(
+              child: Column(
+                children: [
+                  for (final record in records)
+                    ListTile(
+                      leading: IconBox(_recordIcon(record.kind)),
+                      title: Text(
+                        record.kind == 'Gasto'
+                            ? resolveExpenseCategoryName(
+                              store,
+                              record.sourceData['categoriaId'],
+                            )
+                            : record.title,
+                      ),
+                      subtitle: Text(
+                        record.kind == 'Gasto' && hideMoney
+                            ? '${record.detail.isEmpty ? 'Gasto registrado' : record.detail.split('·').first} · Importe restringido'
+                            : [
+                              if (record.detail.isNotEmpty) record.detail,
+                              resolveCycleLabel(store, record.cycleId),
+                            ].join(' · '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            DateFormat('dd MMM', 'es_MX').format(record.date),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                           PopupMenuButton<String>(
                             tooltip: 'Acciones del registro',
                             onSelected: (action) {
                               switch (action) {
+                                case 'details':
+                                  showRecordDetailSheet(
+                                    context,
+                                    store,
+                                    record,
+                                    onEdit:
+                                        () => _editRecentRecord(
+                                          context,
+                                          store,
+                                          record,
+                                        ),
+                                    onDelete:
+                                        () => _deleteRecentRecord(
+                                          context,
+                                          store,
+                                          record,
+                                        ),
+                                  );
+                                  break;
                                 case 'edit':
                                   _editRecentRecord(context, store, record);
                                   break;
@@ -3708,6 +3901,10 @@ class RecordsScreen extends StatelessWidget {
                             },
                             itemBuilder:
                                 (_) => [
+                                  const PopupMenuItem(
+                                    value: 'details',
+                                    child: Text('Ver detalles'),
+                                  ),
                                   if (record.attachmentEntityPath != null)
                                     const PopupMenuItem(
                                       value: 'attachments',
@@ -3725,22 +3922,23 @@ class RecordsScreen extends StatelessWidget {
                                     ),
                                 ],
                           ),
-                      ],
+                        ],
+                      ),
+                      onTap:
+                          () => showRecordDetailSheet(
+                            context,
+                            store,
+                            record,
+                            onEdit:
+                                () => _editRecentRecord(context, store, record),
+                            onDelete:
+                                () =>
+                                    _deleteRecentRecord(context, store, record),
+                          ),
                     ),
-                    onTap:
-                        record.attachmentEntityPath != null
-                            ? () => showRecordAttachmentsSheet(
-                              context,
-                              store,
-                              record,
-                            )
-                            : store.canEditRecord(record)
-                            ? () => _editRecentRecord(context, store, record)
-                            : null,
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -3989,7 +4187,7 @@ class _ReceivablesModuleState extends State<_ReceivablesModule> {
       (sum, sale) => sum + sale.total - sale.paid,
     );
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         HeroCard(
           eyebrow: 'Saldo por cobrar',
@@ -4032,7 +4230,7 @@ class _ReceivablesModuleState extends State<_ReceivablesModule> {
           FilledButton.icon(
             onPressed: () => context.push('/form/payment?sale=${sale.id}'),
             icon: const Icon(Icons.add_rounded),
-            label: const Text('Registrar cobro · F-13'),
+            label: const Text('Registrar cobro'),
           ),
           const SizedBox(height: 12),
         ],
@@ -4046,48 +4244,209 @@ class _ExpensesModule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
     final expenses =
-        context
-            .watch<AppStore>()
-            .records
-            .where((record) => record.kind == 'Gasto')
-            .toList();
+        store.records.where((record) => record.kind == 'Gasto').toList();
     final total = expenses.fold<double>(
       0,
       (sum, record) => sum + (record.value ?? 0),
     );
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         InfoBanner(
+          title: 'Toca un gasto para ver su detalle',
           text:
-              '${expenses.length} gastos registrados · ${money.format(total)} en total.',
+              '${expenses.length} gastos registrados · ${money.format(total)} acumulados. Selecciona cualquier gasto para ver su desglose, archivos adjuntos, editarlo o eliminarlo.',
           tone: AppColors.earth,
           icon: Icons.receipt_long_rounded,
         ),
+        if (store.role != UserRole.contador) ...[
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => context.push('/form/expense'),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Registrar gasto'),
+          ),
+        ],
         const SizedBox(height: 16),
         if (expenses.isEmpty)
           EmptyState(
             title: 'Sin gastos registrados',
             message: 'Los gastos capturados aparecerán aquí.',
-            actionLabel: 'Registrar gasto',
+            actionLabel:
+                store.role == UserRole.contador
+                    ? 'Entendido'
+                    : 'Registrar gasto',
             onAction: () => context.push('/form/expense'),
           )
         else
           Card(
             child: Column(
               children: [
-                for (final record in expenses)
-                  ListTile(
-                    leading: const IconBox(Icons.receipt_long_rounded),
-                    title: Text(record.title),
-                    subtitle: Text(
-                      '${shortDate.format(record.date)} · ${record.detail}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Text(money.format(record.value ?? 0)),
+                for (var i = 0; i < expenses.length; i++) ...[
+                  Builder(
+                    builder: (context) {
+                      final record = expenses[i];
+                      final source = record.sourceData;
+                      final categoryName = resolveExpenseCategoryName(
+                        store,
+                        source['categoriaId'],
+                      );
+                      final cycleLabel = resolveCycleLabel(
+                        store,
+                        record.cycleId,
+                      );
+                      final receipt =
+                          source['numeroComprobante']?.toString().trim() ?? '';
+                      final subtitleParts = <String>[
+                        if (record.detail.trim().isNotEmpty)
+                          record.detail.trim(),
+                        cycleLabel,
+                        shortDate.format(record.date),
+                        if (receipt.isNotEmpty) 'Comp. $receipt',
+                      ];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        leading: const IconBox(
+                          Icons.receipt_long_rounded,
+                          color: AppColors.earth,
+                        ),
+                        title: Text(
+                          categoryName,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          subtitleParts.join(' · '),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap:
+                            () => showRecordDetailSheet(
+                              context,
+                              store,
+                              record,
+                              onEdit:
+                                  () =>
+                                      _editRecentRecord(context, store, record),
+                              onDelete:
+                                  () => _deleteRecentRecord(
+                                    context,
+                                    store,
+                                    record,
+                                  ),
+                            ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              money.format(record.value ?? 0),
+                              style: Theme.of(
+                                context,
+                              ).textTheme.titleMedium?.copyWith(
+                                color: AppColors.darkGreen,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'Acciones del gasto',
+                              onSelected: (action) {
+                                switch (action) {
+                                  case 'details':
+                                    showRecordDetailSheet(
+                                      context,
+                                      store,
+                                      record,
+                                      onEdit:
+                                          () => _editRecentRecord(
+                                            context,
+                                            store,
+                                            record,
+                                          ),
+                                      onDelete:
+                                          () => _deleteRecentRecord(
+                                            context,
+                                            store,
+                                            record,
+                                          ),
+                                    );
+                                    break;
+                                  case 'attachments':
+                                    showRecordAttachmentsSheet(
+                                      context,
+                                      store,
+                                      record,
+                                    );
+                                    break;
+                                  case 'edit':
+                                    _editRecentRecord(context, store, record);
+                                    break;
+                                  case 'delete':
+                                    _deleteRecentRecord(context, store, record);
+                                    break;
+                                }
+                              },
+                              itemBuilder:
+                                  (_) => [
+                                    const PopupMenuItem(
+                                      value: 'details',
+                                      child: ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: Icon(
+                                          Icons.info_outline_rounded,
+                                        ),
+                                        title: Text('Ver detalles'),
+                                      ),
+                                    ),
+                                    if (record.attachmentEntityPath != null)
+                                      const PopupMenuItem(
+                                        value: 'attachments',
+                                        child: ListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          leading: Icon(
+                                            Icons.attach_file_rounded,
+                                          ),
+                                          title: Text('Archivos adjuntos'),
+                                        ),
+                                      ),
+                                    if (store.canEditRecord(record))
+                                      const PopupMenuItem(
+                                        value: 'edit',
+                                        child: ListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          leading: Icon(Icons.edit_outlined),
+                                          title: Text('Editar gasto'),
+                                        ),
+                                      ),
+                                    if (store.canDeleteRecord(record))
+                                      const PopupMenuItem(
+                                        value: 'delete',
+                                        child: ListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          leading: Icon(
+                                            Icons.delete_outline_rounded,
+                                            color: AppColors.red,
+                                          ),
+                                          title: Text(
+                                            'Eliminar gasto',
+                                            style: TextStyle(
+                                              color: AppColors.red,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
+                  if (i < expenses.length - 1) const Divider(height: 1),
+                ],
               ],
             ),
           ),
@@ -4104,7 +4463,7 @@ class _PropertiesModule extends StatelessWidget {
     final store = context.watch<AppStore>();
     final canEdit = store.role == UserRole.admin;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         InfoBanner(
           title:
@@ -4232,10 +4591,17 @@ class _PropertiesModule extends StatelessWidget {
             FilledButton.icon(
               onPressed: () => context.push('/catalog-form/parcel'),
               icon: const Icon(Icons.add_rounded),
-              label: const Text('Agregar parcela · F-04'),
+              label: const Text('Agregar parcela'),
             ),
           ],
           const SizedBox(height: 20),
+        ],
+        if (canEdit && store.properties.isNotEmpty) ...[
+          OutlinedButton.icon(
+            onPressed: () => context.push('/catalog-form/property'),
+            icon: const Icon(Icons.add_business_rounded),
+            label: const Text('Agregar otro predio'),
+          ),
         ],
       ],
     );
@@ -4253,7 +4619,7 @@ class _ClientsModule extends StatelessWidget {
       channels.update(client.kind, (count) => count + 1, ifAbsent: () => 1);
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         Card(
           child: Column(
@@ -4296,7 +4662,6 @@ class _ClientsModule extends StatelessWidget {
                     ),
                     title: Text(client.name),
                     subtitle: Text(
-                      'ID ${client.id} · Empresa ${client.companyId}\n'
                       '${client.rfc.isEmpty ? 'Sin RFC' : client.rfc} · ${client.kind}\n'
                       '${client.phone.isEmpty ? 'Sin teléfono' : client.phone} · '
                       '${client.email.isEmpty ? 'Sin correo' : client.email}',
@@ -4392,7 +4757,7 @@ class _UsersModule extends StatelessWidget {
             : store.users.length;
     final hasQuota = maxUsers > 0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         InfoBanner(
           title:
@@ -4416,7 +4781,7 @@ class _UsersModule extends StatelessWidget {
         if (store.users.isEmpty)
           EmptyState(
             title: 'Aún no hay usuarios',
-            message: 'Agrega una persona y asigna uno de los roles del MVP.',
+            message: 'Agrega una persona y asígnale su rol en el sistema.',
             actionLabel: 'Agregar usuario',
             onAction: () => context.push('/catalog-form/user'),
           ),
@@ -4437,7 +4802,7 @@ class _UsersModule extends StatelessWidget {
                   ? null
                   : () => context.push('/catalog-form/user'),
           icon: const Icon(Icons.person_add_rounded),
-          label: const Text('Agregar usuario · F-02'),
+          label: const Text('Agregar usuario'),
         ),
         const SizedBox(height: 24),
         const SectionTitle('Catálogo de 19 permisos'),
@@ -4565,7 +4930,7 @@ class _AuditModule extends StatelessWidget {
   Widget build(BuildContext context) {
     final entries = context.watch<AppStore>().auditEntries;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         const InfoBanner(
           text:
@@ -4784,7 +5149,7 @@ class _AlertsModuleState extends State<_AlertsModule> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -4860,7 +5225,7 @@ class _ComparisonModule extends StatelessWidget {
     final left = cycles[0];
     final right = cycles[1];
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         const InfoBanner(
           text: 'Comparación con datos sincronizados de los ciclos.',
@@ -4977,7 +5342,7 @@ class _CategoriesModule extends StatelessWidget {
     final canEdit = store.isAuthenticated && store.role == UserRole.admin;
     final categories = store.catalogs['expenseCategories'] ?? [];
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         InfoBanner(
           title:
@@ -5217,7 +5582,7 @@ class _SuppliersModule extends StatelessWidget {
     final store = context.watch<AppStore>();
     final suppliers = store.suppliers;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         const InfoBanner(
           title: 'Proveedores activos',
@@ -5350,7 +5715,7 @@ class _ReportsModuleState extends State<_ReportsModule> {
             ? cycles
             : cycles.where((cycle) => cycle.id == activeSelection).toList();
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         if (cycles.isNotEmpty)
           DropdownButtonFormField<String>(
@@ -5513,7 +5878,7 @@ class _CompanyModule extends StatelessWidget {
     final activeParcels =
         quotas is Map ? int.tryParse('${quotas['parcelasActivas']}') ?? 0 : 0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         if (company == null)
           InfoBanner(
@@ -5757,7 +6122,7 @@ class _ProfileModule extends StatelessWidget {
       UserRole.contador => 'Contador',
     };
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         HeroCard(
           eyebrow: roleName,
@@ -5811,130 +6176,171 @@ Future<void> _editProfile(
     isScrollControlled: true,
     showDragHandle: true,
     builder:
-        (sheetContext) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.viewInsetsOf(sheetContext).bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              autovalidateMode: AutovalidateMode.onUserInteraction,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Editar datos personales',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: name,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(
-                      labelText: 'Nombre completo',
-                      prefixIcon: Icon(Icons.person_rounded),
-                    ),
-                    validator: (value) {
-                      final parts = (value ?? '').trim().split(RegExp(r'\s+'));
-                      return parts.length < 2 ||
-                              parts.first.length < 2 ||
-                              parts.skip(1).join(' ').length < 2
-                          ? 'Escribe nombre y apellido.'
-                          : null;
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: email,
-                    enabled: !store.isAuthenticated,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Correo electrónico',
-                      prefixIcon: Icon(Icons.alternate_email_rounded),
-                    ),
-                    validator:
-                        (value) =>
-                            store.isAuthenticated
-                                ? null
-                                : validateEmailAddress(value, required: true),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: phone,
-                    keyboardType: TextInputType.phone,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    maxLength: 10,
-                    decoration: const InputDecoration(
-                      labelText: 'Teléfono',
-                      prefixIcon: Icon(Icons.phone_rounded),
-                    ),
-                    validator: validatePhoneNumber,
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      if (!formKey.currentState!.validate()) return;
-                      final nameParts = name.text.trim().split(RegExp(r'\s+'));
-                      try {
-                        if (store.isAuthenticated) {
-                          final userId = int.tryParse(user.id ?? '');
-                          if (userId == null) {
-                            throw const ApiException(
-                              'No se pudo identificar al usuario actual.',
-                            );
-                          }
-                          await store.updateResource(
-                            'usuarios/$userId',
-                            body: {
-                              'nombre': nameParts.first,
-                              'apellido': nameParts.skip(1).join(' '),
-                              if (phone.text.trim() !=
-                                  normalizePhoneNumber(user.phone))
-                                'telefono': phone.text.trim(),
-                            },
+        (sheetContext) {
+          final bottomInset = math.max(
+            MediaQuery.viewInsetsOf(sheetContext).bottom,
+            MediaQuery.viewPaddingOf(sheetContext).bottom,
+          );
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 24),
+              child: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Editar datos personales',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: name,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Nombre completo',
+                          prefixIcon: Icon(Icons.person_rounded),
+                        ),
+                        validator: (value) {
+                          final parts = (value ?? '').trim().split(
+                            RegExp(r'\s+'),
                           );
-                        }
-                        store.updateCurrentUser(
-                          name: name.text.trim(),
-                          email:
-                              store.isAuthenticated
-                                  ? user.email
-                                  : email.text.trim(),
-                          phone: phone.text.trim(),
-                        );
-                        if (!sheetContext.mounted) return;
-                        Navigator.pop(sheetContext);
-                        if (context.mounted && store.isAuthenticated) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                store.dataError == null
-                                    ? 'Perfil actualizado en el servidor.'
-                                    : 'Perfil actualizado, pero no se pudo refrescar: ${store.dataError}',
-                              ),
+                          return parts.length < 2 ||
+                                  parts.first.length < 2 ||
+                                  parts.skip(1).join(' ').length < 2
+                              ? 'Escribe nombre y apellido.'
+                              : null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: email,
+                        enabled: !store.isAuthenticated,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Correo electrónico',
+                          prefixIcon: Icon(Icons.alternate_email_rounded),
+                        ),
+                        validator:
+                            (value) =>
+                                store.isAuthenticated
+                                    ? null
+                                    : validateEmailAddress(
+                                      value,
+                                      required: true,
+                                    ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: phone,
+                        keyboardType: TextInputType.phone,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        maxLength: 10,
+                        decoration: const InputDecoration(
+                          labelText: 'Teléfono',
+                          prefixIcon: Icon(Icons.phone_rounded),
+                        ),
+                        validator: validatePhoneNumber,
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(sheetContext),
+                              child: const Text('Cancelar'),
                             ),
-                          );
-                        }
-                      } on ApiException catch (error) {
-                        if (sheetContext.mounted) {
-                          ScaffoldMessenger.of(sheetContext).showSnackBar(
-                            SnackBar(content: Text(error.message)),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.save_rounded),
-                    label: const Text('Guardar cambios'),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed: () async {
+                                if (!formKey.currentState!.validate()) {
+                                  ScaffoldMessenger.of(sheetContext)
+                                      .showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Revisa los campos marcados en rojo antes de guardar.',
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                final nameParts = name.text.trim().split(
+                                  RegExp(r'\s+'),
+                                );
+                                try {
+                                  if (store.isAuthenticated) {
+                                    final userId = int.tryParse(user.id ?? '');
+                                    if (userId == null) {
+                                      throw const ApiException(
+                                        'No se pudo identificar al usuario actual.',
+                                      );
+                                    }
+                                    await store.updateResource(
+                                      'usuarios/$userId',
+                                      body: {
+                                        'nombre': nameParts.first,
+                                        'apellido':
+                                            nameParts.skip(1).join(' '),
+                                        if (phone.text.trim() !=
+                                            normalizePhoneNumber(user.phone))
+                                          'telefono': phone.text.trim(),
+                                      },
+                                    );
+                                  }
+                                  store.updateCurrentUser(
+                                    name: name.text.trim(),
+                                    email:
+                                        store.isAuthenticated
+                                            ? user.email
+                                            : email.text.trim(),
+                                    phone: phone.text.trim(),
+                                  );
+                                  if (!sheetContext.mounted) return;
+                                  Navigator.pop(sheetContext);
+                                  if (context.mounted &&
+                                      store.isAuthenticated) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          store.dataError == null
+                                              ? 'Perfil actualizado correctamente.'
+                                              : 'Perfil actualizado, pero no se pudo refrescar: ${store.dataError}',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } on ApiException catch (error) {
+                                  if (sheetContext.mounted) {
+                                    ScaffoldMessenger.of(
+                                      sheetContext,
+                                    ).showSnackBar(
+                                      SnackBar(content: Text(error.message)),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(Icons.save_rounded),
+                              label: const Text('Guardar cambios'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
   );
   name.dispose();
   email.dispose();
@@ -5951,6 +6357,9 @@ Future<void> _changePassword(BuildContext context) async {
   final pageContext = context;
   final isBackendSession = store.isAuthenticated;
   var isSaving = false;
+  var showCurrentPassword = false;
+  var showNewPassword = false;
+  var showConfirmPassword = false;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -5958,165 +6367,300 @@ Future<void> _changePassword(BuildContext context) async {
     builder:
         (sheetContext) => StatefulBuilder(
           builder: (context, setModalState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                MediaQuery.viewInsetsOf(sheetContext).bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Form(
-                  key: formKey,
-                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Cambiar contraseña',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Usa al menos 8 caracteres para proteger tu cuenta.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: current,
-                        obscureText: true,
-                        onChanged: (_) => setModalState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'Contraseña actual',
-                          prefixIcon: Icon(Icons.lock_outline_rounded),
+            final bottomInset = math.max(
+              MediaQuery.viewInsetsOf(sheetContext).bottom,
+              MediaQuery.viewPaddingOf(sheetContext).bottom,
+            );
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 24),
+                child: SingleChildScrollView(
+                  child: Form(
+                    key: formKey,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Cambiar contraseña',
+                          style: Theme.of(context).textTheme.headlineSmall,
                         ),
-                        validator:
-                            (value) =>
-                                (value ?? '').isEmpty
-                                    ? 'Escribe tu contraseña actual.'
-                                    : null,
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: password,
-                        obscureText: true,
-                        onChanged: (_) => setModalState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'Nueva contraseña',
-                          helperText: 'Mínimo 8 caracteres.',
-                          prefixIcon: Icon(Icons.password_rounded),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Escribe tu contraseña actual y define tu nueva contraseña (mínimo 8 caracteres). Puedes tocar el icono del ojo para verificar lo que escribes.',
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        validator:
-                            (value) =>
-                                (value ?? '').length < 8
-                                    ? 'Usa al menos 8 caracteres.'
-                                    : null,
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: confirmation,
-                        obscureText: true,
-                        onChanged: (_) => setModalState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'Confirmar contraseña',
-                          prefixIcon: Icon(Icons.verified_user_outlined),
-                        ),
-                        validator:
-                            (value) =>
-                                value != password.text
-                                    ? 'Las contraseñas no coinciden.'
-                                    : null,
-                      ),
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(sheetContext),
-                            child: const Text('Cancelar'),
+                        const SizedBox(height: 20),
+                        TextFormField(
+                          controller: current,
+                          obscureText: !showCurrentPassword,
+                          onChanged: (_) => setModalState(() {}),
+                          decoration: InputDecoration(
+                            labelText: 'Contraseña actual',
+                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            suffixIcon: IconButton(
+                              tooltip:
+                                  showCurrentPassword
+                                      ? 'Ocultar contraseña actual'
+                                      : 'Mostrar contraseña actual',
+                              onPressed:
+                                  () => setModalState(
+                                    () =>
+                                        showCurrentPassword =
+                                            !showCurrentPassword,
+                                  ),
+                              icon: Icon(
+                                showCurrentPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton.icon(
-                            onPressed:
-                                isSaving
-                                    ? null
-                                    : () async {
-                                      if (!formKey.currentState!.validate()) {
-                                        return;
-                                      }
-                                      setModalState(() => isSaving = true);
-                                      try {
-                                        if (isBackendSession) {
-                                          await apiClient.dio.patch<void>(
-                                            'auth/contrasena/cambiar',
-                                            data: {
-                                              'contrasenaActual': current.text,
-                                              'nuevaContrasena': password.text,
-                                            },
-                                          );
-                                          await apiClient.tokenStorage
-                                              .clearTokens();
-                                          await store.signOut();
-                                        }
-                                        if (!sheetContext.mounted) return;
-                                        Navigator.pop(sheetContext);
-                                        if (pageContext.mounted) {
-                                          if (isBackendSession) {
-                                            pageContext.go('/login');
+                          validator:
+                              (value) =>
+                                  (value ?? '').isEmpty
+                                      ? 'Escribe tu contraseña actual.'
+                                      : null,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: password,
+                          obscureText: !showNewPassword,
+                          onChanged: (_) => setModalState(() {}),
+                          decoration: InputDecoration(
+                            labelText: 'Nueva contraseña',
+                            helperText: 'Mínimo 8 caracteres.',
+                            prefixIcon: const Icon(Icons.password_rounded),
+                            suffixIcon: IconButton(
+                              tooltip:
+                                  showNewPassword
+                                      ? 'Ocultar nueva contraseña'
+                                      : 'Mostrar nueva contraseña',
+                              onPressed:
+                                  () => setModalState(
+                                    () => showNewPassword = !showNewPassword,
+                                  ),
+                              icon: Icon(
+                                showNewPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
+                          ),
+                          validator: (value) {
+                            final text = value ?? '';
+                            if (text.length < 8) {
+                              return 'Usa al menos 8 caracteres.';
+                            }
+                            if (current.text.isNotEmpty &&
+                                text == current.text) {
+                              return 'La nueva contraseña debe ser distinta a la actual.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: confirmation,
+                          obscureText: !showConfirmPassword,
+                          onChanged: (_) => setModalState(() {}),
+                          decoration: InputDecoration(
+                            labelText: 'Confirmar nueva contraseña',
+                            prefixIcon: const Icon(
+                              Icons.verified_user_outlined,
+                            ),
+                            suffixIcon: IconButton(
+                              tooltip:
+                                  showConfirmPassword
+                                      ? 'Ocultar confirmación'
+                                      : 'Mostrar confirmación',
+                              onPressed:
+                                  () => setModalState(
+                                    () =>
+                                        showConfirmPassword =
+                                            !showConfirmPassword,
+                                  ),
+                              icon: Icon(
+                                showConfirmPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
+                          ),
+                          validator: (value) {
+                            if ((value ?? '').isEmpty) {
+                              return 'Repite la nueva contraseña para confirmarla.';
+                            }
+                            return value != password.text
+                                ? 'Las contraseñas no coinciden.'
+                                : null;
+                          },
+                        ),
+                        const SizedBox(height: 24),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed:
+                                    isSaving
+                                        ? null
+                                        : () => Navigator.pop(sheetContext),
+                                child: const Text('Cancelar'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 2,
+                              child: FilledButton.icon(
+                                onPressed:
+                                    isSaving
+                                        ? null
+                                        : () async {
+                                          if (!formKey.currentState!
+                                              .validate()) {
+                                            ScaffoldMessenger.of(
+                                              sheetContext,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Completa todos los campos de contraseña correctamente.',
+                                                ),
+                                              ),
+                                            );
+                                            return;
                                           }
-                                          ScaffoldMessenger.of(
-                                            pageContext,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                isBackendSession
-                                                    ? 'La contraseña se actualizó.'
-                                                    : 'Contraseña actualizada.',
-                                              ),
-                                            ),
+                                          final confirmed = await showDialog<
+                                            bool
+                                          >(
+                                            context: sheetContext,
+                                            builder:
+                                                (dialogContext) => AlertDialog(
+                                                  title: const Text(
+                                                    '¿Confirmar cambio de contraseña?',
+                                                  ),
+                                                  content: const Text(
+                                                    'Tu contraseña se actualizará de inmediato. Por seguridad, tu sesión actual se cerrará para que ingreses con tu nueva contraseña.',
+                                                  ),
+                                                  actions: [
+                                                    TextButton(
+                                                      onPressed:
+                                                          () => Navigator.pop(
+                                                            dialogContext,
+                                                            false,
+                                                          ),
+                                                      child: const Text(
+                                                        'Cancelar',
+                                                      ),
+                                                    ),
+                                                    FilledButton(
+                                                      onPressed:
+                                                          () => Navigator.pop(
+                                                            dialogContext,
+                                                            true,
+                                                          ),
+                                                      child: const Text(
+                                                        'Sí, cambiar contraseña',
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
                                           );
-                                        }
-                                      } on DioException catch (error) {
-                                        if (sheetContext.mounted) {
-                                          ScaffoldMessenger.of(
-                                            sheetContext,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                ApiException.fromDio(
-                                                  error,
-                                                ).message,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      } on ApiException catch (error) {
-                                        if (sheetContext.mounted) {
-                                          ScaffoldMessenger.of(
-                                            sheetContext,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(error.message),
-                                            ),
-                                          );
-                                        }
-                                      } finally {
-                                        if (sheetContext.mounted) {
-                                          setModalState(() => isSaving = false);
-                                        }
-                                      }
-                                    },
-                            icon: const Icon(
-                              Icons.check_circle_outline_rounded,
+                                          if (confirmed != true ||
+                                              !sheetContext.mounted) {
+                                            return;
+                                          }
+                                          setModalState(() => isSaving = true);
+                                          try {
+                                            if (isBackendSession) {
+                                              await apiClient.dio.patch<void>(
+                                                'auth/contrasena/cambiar',
+                                                data: {
+                                                  'contrasenaActual':
+                                                      current.text,
+                                                  'nuevaContrasena':
+                                                      password.text,
+                                                },
+                                              );
+                                              await apiClient.tokenStorage
+                                                  .clearTokens();
+                                              await store.signOut();
+                                            }
+                                            if (!sheetContext.mounted) return;
+                                            Navigator.pop(sheetContext);
+                                            if (pageContext.mounted) {
+                                              if (isBackendSession) {
+                                                pageContext.go('/login');
+                                              }
+                                              ScaffoldMessenger.of(
+                                                pageContext,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    isBackendSession
+                                                        ? 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.'
+                                                        : 'Contraseña actualizada correctamente.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          } on DioException catch (error) {
+                                            if (sheetContext.mounted) {
+                                              ScaffoldMessenger.of(
+                                                sheetContext,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    ApiException.fromDio(
+                                                      error,
+                                                    ).message,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          } on ApiException catch (error) {
+                                            if (sheetContext.mounted) {
+                                              ScaffoldMessenger.of(
+                                                sheetContext,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(error.message),
+                                                ),
+                                              );
+                                            }
+                                          } finally {
+                                            if (sheetContext.mounted) {
+                                              setModalState(
+                                                () => isSaving = false,
+                                              );
+                                            }
+                                          }
+                                        },
+                                icon:
+                                    isSaving
+                                        ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                        : const Icon(
+                                          Icons.check_circle_outline_rounded,
+                                        ),
+                                label: Text(
+                                  isSaving
+                                      ? 'Actualizando…'
+                                      : 'Confirmar cambio',
+                                ),
+                              ),
                             ),
-                            label: Text(
-                              isSaving ? 'Actualizando…' : 'Confirmar cambio',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -6136,7 +6680,7 @@ class _HelpModule extends StatelessWidget {
   Widget build(BuildContext context) {
     final role = context.watch<AppStore>().role;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         const InfoBanner(
           title: '¿Cómo podemos ayudarte?',

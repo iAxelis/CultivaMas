@@ -16,23 +16,64 @@ import { CodigoError } from '../../common/errors/codigos-error.enum';
 import { DomainError } from '../../common/errors/domain.error';
 import { EntityValidationUtil } from '../../common/utils/entity-validation.util';
 
+const CATALOGOS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class CatalogosService {
+  private readonly cache = new Map<
+    string,
+    { value: unknown; expiresAt: number }
+  >();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
 
+  private async cachedQuery<T>(
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    const ahora = Date.now();
+    const hit = this.cache.get(key);
+    if (hit && hit.expiresAt > ahora) {
+      return hit.value as T;
+    }
+
+    const pending = this.inFlight.get(key);
+    if (pending) {
+      return pending as Promise<T>;
+    }
+
+    const promise = loader()
+      .then((value) => {
+        this.cache.set(key, {
+          value,
+          expiresAt: Date.now() + CATALOGOS_CACHE_TTL_MS,
+        });
+        return value;
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+      });
+
+    this.inFlight.set(key, promise);
+    return promise;
+  }
+
   /**
    * Catálogo de Cultivos agrícolas globales del sistema.
    */
   async obtenerCultivos(activo?: boolean): Promise<CultivoResponseDto[]> {
-    return this.prisma.cultivo.findMany({
-      where: {
-        ...(activo !== undefined ? { activo } : {}),
-      },
-      orderBy: { nombre: 'asc' },
-    });
+    return this.cachedQuery(`cultivos:${String(activo)}`, () =>
+      this.prisma.cultivo.findMany({
+        where: {
+          ...(activo !== undefined ? { activo } : {}),
+        },
+        orderBy: { nombre: 'asc' },
+      }),
+    );
   }
 
   /**
@@ -42,29 +83,36 @@ export class CatalogosService {
     cultivoId?: number,
     activo?: boolean,
   ): Promise<VariedadResponseDto[]> {
-    if (cultivoId) {
-      const cultivo = await this.prisma.cultivo.findUnique({
-        where: { id: cultivoId },
-      });
-      EntityValidationUtil.assertExists(cultivo, 'Cultivo no encontrado');
-    }
+    return this.cachedQuery(
+      `variedades:${cultivoId ?? 'all'}:${String(activo)}`,
+      async () => {
+        if (cultivoId) {
+          const cultivo = await this.prisma.cultivo.findUnique({
+            where: { id: cultivoId },
+          });
+          EntityValidationUtil.assertExists(cultivo, 'Cultivo no encontrado');
+        }
 
-    return this.prisma.variedad.findMany({
-      where: {
-        ...(cultivoId ? { cultivoId } : {}),
-        ...(activo !== undefined ? { activo } : {}),
+        return this.prisma.variedad.findMany({
+          where: {
+            ...(cultivoId ? { cultivoId } : {}),
+            ...(activo !== undefined ? { activo } : {}),
+          },
+          orderBy: { nombre: 'asc' },
+        });
       },
-      orderBy: { nombre: 'asc' },
-    });
+    );
   }
 
   /**
    * Catálogo de Tipos agrológicos de suelo.
    */
   async obtenerTiposSuelo(): Promise<TipoSueloResponseDto[]> {
-    return this.prisma.tipoSuelo.findMany({
-      orderBy: { nombre: 'asc' },
-    });
+    return this.cachedQuery('tiposSuelo', () =>
+      this.prisma.tipoSuelo.findMany({
+        orderBy: { nombre: 'asc' },
+      }),
+    );
   }
 
   /**
@@ -73,20 +121,22 @@ export class CatalogosService {
   async obtenerUnidadesMedida(
     tipo?: TipoUnidad,
   ): Promise<UnidadMedidaResponseDto[]> {
-    const unidades = await this.prisma.unidadMedida.findMany({
-      where: {
-        ...(tipo ? { tipo } : {}),
-      },
-      orderBy: { codigo: 'asc' },
-    });
+    return this.cachedQuery(`unidadesMedida:${tipo ?? 'all'}`, async () => {
+      const unidades = await this.prisma.unidadMedida.findMany({
+        where: {
+          ...(tipo ? { tipo } : {}),
+        },
+        orderBy: { codigo: 'asc' },
+      });
 
-    return unidades.map((u) => ({
-      id: u.id,
-      codigo: u.codigo,
-      nombre: u.nombre,
-      tipo: u.tipo,
-      factorABase: u.factorABase.toString(),
-    }));
+      return unidades.map((u) => ({
+        id: u.id,
+        codigo: u.codigo,
+        nombre: u.nombre,
+        tipo: u.tipo,
+        factorABase: u.factorABase.toString(),
+      }));
+    });
   }
 
   /**
@@ -95,12 +145,14 @@ export class CatalogosService {
   async obtenerTiposActividad(
     activo?: boolean,
   ): Promise<TipoActividadResponseDto[]> {
-    return this.prisma.tipoActividad.findMany({
-      where: {
-        ...(activo !== undefined ? { activo } : {}),
-      },
-      orderBy: { nombre: 'asc' },
-    });
+    return this.cachedQuery(`tiposActividad:${String(activo)}`, () =>
+      this.prisma.tipoActividad.findMany({
+        where: {
+          ...(activo !== undefined ? { activo } : {}),
+        },
+        orderBy: { nombre: 'asc' },
+      }),
+    );
   }
 
   /**
@@ -109,12 +161,14 @@ export class CatalogosService {
   async obtenerMotivosMerma(
     activo?: boolean,
   ): Promise<MotivoMermaResponseDto[]> {
-    return this.prisma.motivoMerma.findMany({
-      where: {
-        ...(activo !== undefined ? { activo } : {}),
-      },
-      orderBy: { nombre: 'asc' },
-    });
+    return this.cachedQuery(`motivosMerma:${String(activo)}`, () =>
+      this.prisma.motivoMerma.findMany({
+        where: {
+          ...(activo !== undefined ? { activo } : {}),
+        },
+        orderBy: { nombre: 'asc' },
+      }),
+    );
   }
 
   /**
@@ -125,27 +179,29 @@ export class CatalogosService {
   async obtenerCategoriasGasto(
     empresaId: number,
   ): Promise<CategoriaGastoResponseDto[]> {
-    const todas = await this.prisma.categoriaGasto.findMany({
-      where: {
-        activo: true,
-        OR: [{ empresaId: null }, { empresaId }],
-      },
-      include: {
-        hijas: {
-          where: {
-            activo: true,
-            OR: [{ empresaId: null }, { empresaId }],
-          },
-          orderBy: { nombre: 'asc' },
+    return this.cachedQuery(`categoriasGasto:${empresaId}`, async () => {
+      const todas = await this.prisma.categoriaGasto.findMany({
+        where: {
+          activo: true,
+          OR: [{ empresaId: null }, { empresaId }],
         },
-      },
-      orderBy: { nombre: 'asc' },
+        include: {
+          hijas: {
+            where: {
+              activo: true,
+              OR: [{ empresaId: null }, { empresaId }],
+            },
+            orderBy: { nombre: 'asc' },
+          },
+        },
+        orderBy: { nombre: 'asc' },
+      });
+
+      // Filtramos las categorías de nivel 1 (raíces sin padre) y mapeamos sus hijas de nivel 2
+      const raices = todas.filter((c) => c.categoriaPadreId === null);
+
+      return raices.map((c) => this.mapearCategoria(c, true));
     });
-
-    // Filtramos las categorías de nivel 1 (raíces sin padre) y mapeamos sus hijas de nivel 2
-    const raices = todas.filter((c) => c.categoriaPadreId === null);
-
-    return raices.map((c) => this.mapearCategoria(c, true));
   }
 
   /**
@@ -237,6 +293,8 @@ export class CatalogosService {
       return creada;
     });
 
+    this.cache.delete(`categoriasGasto:${empresaId}`);
+
     return this.mapearCategoria(nuevaCategoria, false);
   }
 
@@ -284,6 +342,8 @@ export class CatalogosService {
         tx,
       );
     });
+
+    this.cache.delete(`categoriasGasto:${empresaId}`);
   }
 
   private mapearCategoria(

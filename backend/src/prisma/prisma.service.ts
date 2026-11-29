@@ -2,7 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { PrismaClient } from '@prisma/client';
-import { permitirRecuperacionClavePublica } from '../config/database-security.config';
+import { construirConfiguracionMariaDb } from '../config/database-security.config';
 
 @Injectable()
 export class PrismaService
@@ -18,16 +18,9 @@ export class PrismaService
       );
     }
 
-    const dbUrl = new URL(databaseUrl);
-
-    const adapter = new PrismaMariaDb({
-      host: dbUrl.hostname,
-      port: dbUrl.port ? Number(dbUrl.port) : 3306,
-      user: dbUrl.username,
-      password: dbUrl.password ? decodeURIComponent(dbUrl.password) : undefined,
-      database: dbUrl.pathname.substring(1),
-      allowPublicKeyRetrieval: permitirRecuperacionClavePublica(),
-    });
+    const adapter = new PrismaMariaDb(
+      construirConfiguracionMariaDb(databaseUrl),
+    );
 
     super({
       adapter,

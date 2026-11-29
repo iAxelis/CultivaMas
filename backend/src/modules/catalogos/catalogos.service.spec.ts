@@ -413,5 +413,63 @@ describe('CatalogosService (RN-047, RN-048)', () => {
       );
       expect(mockPrismaService.categoriaGasto.delete).not.toHaveBeenCalled();
     });
+
+    it('cachea catálogos globales en memoria e invalida categorías por empresa al crear o eliminar', async () => {
+      mockPrismaService.cultivo.findMany.mockResolvedValue([
+        { id: 1, nombre: 'Tomate', activo: true },
+      ]);
+
+      await service.obtenerCultivos(true);
+      await service.obtenerCultivos(true);
+      expect(mockPrismaService.cultivo.findMany).toHaveBeenCalledTimes(1);
+
+      mockPrismaService.categoriaGasto.findMany.mockResolvedValue([
+        {
+          id: 1,
+          empresaId: null,
+          categoriaPadreId: null,
+          nombre: 'Insumos',
+          descripcion: null,
+          activo: true,
+          hijas: [],
+        },
+      ]);
+      await service.obtenerCategoriasGasto(5);
+      await service.obtenerCategoriasGasto(5);
+      expect(mockPrismaService.categoriaGasto.findMany).toHaveBeenCalledTimes(
+        1,
+      );
+
+      mockPrismaService.categoriaGasto.findFirst.mockResolvedValue(null);
+      mockPrismaService.categoriaGasto.create.mockResolvedValue({
+        id: 22,
+        empresaId: 5,
+        categoriaPadreId: null,
+        nombre: 'Riego tecnificado',
+        descripcion: null,
+        activo: true,
+      });
+
+      await service.crearCategoriaGasto(5, { nombre: 'Riego tecnificado' });
+      await service.obtenerCategoriasGasto(5);
+      expect(mockPrismaService.categoriaGasto.findMany).toHaveBeenCalledTimes(
+        2,
+      );
+
+      mockPrismaService.categoriaGasto.findUnique.mockResolvedValue({
+        id: 22,
+        empresaId: 5,
+        categoriaPadreId: null,
+        nombre: 'Riego tecnificado',
+        activo: true,
+        hijas: [],
+        _count: { gastos: 0 },
+      });
+      await service.eliminarCategoriaGasto(5, 22);
+      await service.obtenerCategoriasGasto(5);
+      expect(mockPrismaService.categoriaGasto.findMany).toHaveBeenCalledTimes(
+        3,
+      );
+    });
   });
 });

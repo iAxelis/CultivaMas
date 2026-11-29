@@ -1,18 +1,14 @@
 import 'dotenv/config';
 import { PrismaClient, TipoUnidad } from '@prisma/client';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import { permitirRecuperacionClavePublica } from '../src/config/database-security.config';
+import { construirConfiguracionMariaDb } from '../src/config/database-security.config';
 
 function createPrismaClient(): PrismaClient {
-  const dbUrl = new URL(process.env.DATABASE_URL!);
-  const adapter = new PrismaMariaDb({
-    host: dbUrl.hostname,
-    port: dbUrl.port ? Number(dbUrl.port) : 3306,
-    user: dbUrl.username,
-    password: dbUrl.password ? decodeURIComponent(dbUrl.password) : undefined,
-    database: dbUrl.pathname.substring(1),
-    allowPublicKeyRetrieval: permitirRecuperacionClavePublica(),
-  });
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL no está definida');
+  }
+  const adapter = new PrismaMariaDb(construirConfiguracionMariaDb(databaseUrl));
 
   return new PrismaClient({ adapter });
 }
@@ -254,7 +250,7 @@ async function main() {
           },
         });
       }
-    });
+    }, { maxWait: 10000, timeout: 60000 });
   }
   console.log('✓ Roles y matriz de permisos sembrados');
 

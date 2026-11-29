@@ -21,26 +21,74 @@ class SecureTokenStorage implements TokenStorage {
   static const _refreshTokenKey = 'cultiva_refresh_token';
 
   final FlutterSecureStorage _storage;
+  String? _cachedAccessToken;
+  String? _cachedRefreshToken;
+  bool _accessLoaded = false;
+  bool _refreshLoaded = false;
+  Future<String?>? _accessReadInFlight;
+  Future<String?>? _refreshReadInFlight;
 
   @override
-  Future<String?> readAccessToken() => _storage.read(key: _accessTokenKey);
+  Future<String?> readAccessToken() {
+    if (_accessLoaded) return Future.value(_cachedAccessToken);
+    final pending = _accessReadInFlight;
+    if (pending != null) return pending;
+
+    final future = _storage
+        .read(key: _accessTokenKey)
+        .then((value) {
+          _cachedAccessToken = value;
+          _accessLoaded = true;
+          return value;
+        })
+        .whenComplete(() => _accessReadInFlight = null);
+    _accessReadInFlight = future;
+    return future;
+  }
 
   @override
-  Future<String?> readRefreshToken() => _storage.read(key: _refreshTokenKey);
+  Future<String?> readRefreshToken() {
+    if (_refreshLoaded) return Future.value(_cachedRefreshToken);
+    final pending = _refreshReadInFlight;
+    if (pending != null) return pending;
+
+    final future = _storage
+        .read(key: _refreshTokenKey)
+        .then((value) {
+          _cachedRefreshToken = value;
+          _refreshLoaded = true;
+          return value;
+        })
+        .whenComplete(() => _refreshReadInFlight = null);
+    _refreshReadInFlight = future;
+    return future;
+  }
 
   @override
   Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
   }) async {
-    await _storage.write(key: _accessTokenKey, value: accessToken);
-    await _storage.write(key: _refreshTokenKey, value: refreshToken);
+    _cachedAccessToken = accessToken;
+    _accessLoaded = true;
+    _cachedRefreshToken = refreshToken;
+    _refreshLoaded = true;
+    await Future.wait([
+      _storage.write(key: _accessTokenKey, value: accessToken),
+      _storage.write(key: _refreshTokenKey, value: refreshToken),
+    ]);
   }
 
   @override
   Future<void> clearTokens() async {
-    await _storage.delete(key: _accessTokenKey);
-    await _storage.delete(key: _refreshTokenKey);
+    _cachedAccessToken = null;
+    _accessLoaded = true;
+    _cachedRefreshToken = null;
+    _refreshLoaded = true;
+    await Future.wait([
+      _storage.delete(key: _accessTokenKey),
+      _storage.delete(key: _refreshTokenKey),
+    ]);
   }
 }
 
@@ -75,28 +123,21 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  ApiClient({TokenStorage? tokenStorage, Dio? dio, Dio? refreshDio})
+  factory ApiClient({TokenStorage? tokenStorage, Dio? dio, Dio? refreshDio}) {
+    if (tokenStorage == null && dio == null && refreshDio == null) {
+      return _shared ??= ApiClient._internal();
+    }
+    return ApiClient._internal(
+      tokenStorage: tokenStorage,
+      dio: dio,
+      refreshDio: refreshDio,
+    );
+  }
+
+  ApiClient._internal({TokenStorage? tokenStorage, Dio? dio, Dio? refreshDio})
     : tokenStorage = tokenStorage ?? SecureTokenStorage(),
-      dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              baseUrl: _apiBaseUrl,
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 30),
-              headers: const {'Accept': 'application/json'},
-            ),
-          ),
-      refreshDio =
-          refreshDio ??
-          Dio(
-            BaseOptions(
-              baseUrl: _apiBaseUrl,
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 30),
-              headers: const {'Accept': 'application/json'},
-            ),
-          ) {
+      dio = dio ?? Dio(_buildBaseOptions()),
+      refreshDio = refreshDio ?? Dio(_buildBaseOptions()) {
     this.dio.interceptors.add(
       _AuthInterceptor(
         dio: this.dio,
@@ -105,6 +146,18 @@ class ApiClient {
       ),
     );
   }
+
+  static ApiClient? _shared;
+
+  static const _connectTimeout = Duration(seconds: 25);
+  static const _receiveTimeout = Duration(seconds: 65);
+
+  static BaseOptions _buildBaseOptions() => BaseOptions(
+    baseUrl: _apiBaseUrl,
+    connectTimeout: _connectTimeout,
+    receiveTimeout: _receiveTimeout,
+    headers: const {'Accept': 'application/json'},
+  );
 
   static const _configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',

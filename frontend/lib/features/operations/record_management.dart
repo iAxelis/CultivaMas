@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
@@ -5,10 +7,272 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme.dart';
+import '../../core/validation.dart';
 import '../../core/widgets.dart';
 import '../../data/api_client.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
+
+String resolveExpenseCategoryName(AppStore store, Object? rawCategoryId) {
+  final id = rawCategoryId?.toString();
+  if (id == null || id.isEmpty) return 'Sin categoría';
+  for (final category in store.catalogs['expenseCategories'] ?? const []) {
+    if (category['id']?.toString() == id) {
+      return '${category['nombre'] ?? 'Categoría'}';
+    }
+    final children = category['subcategorias'];
+    if (children is List) {
+      for (final child in children.whereType<Map>()) {
+        if (child['id']?.toString() == id) {
+          return '${category['nombre']} · ${child['nombre']}';
+        }
+      }
+    }
+  }
+  return 'Categoría #$id';
+}
+
+String resolveUnitLabel(AppStore store, Object? rawUnitId) {
+  final id = rawUnitId?.toString();
+  if (id == null || id.isEmpty) return 'unidades';
+  for (final unit in store.catalogs['units'] ?? const []) {
+    if (unit['id']?.toString() == id) {
+      return '${unit['codigo'] ?? unit['nombre'] ?? 'unidades'}';
+    }
+  }
+  return 'unidades';
+}
+
+String resolveCycleLabel(AppStore store, String? cycleId) {
+  if (cycleId == null || cycleId.isEmpty) return 'Sin ciclo asignado';
+  for (final cycle in store.cycles) {
+    if (cycle.id == cycleId) {
+      return '${cycle.crop} · ${cycle.parcel}';
+    }
+  }
+  return 'Ciclo #$cycleId';
+}
+
+Future<void> showRecordDetailSheet(
+  BuildContext context,
+  AppStore store,
+  ActivityRecord record, {
+  VoidCallback? onEdit,
+  VoidCallback? onDelete,
+}) async {
+  final source = record.sourceData;
+  final isExpense = record.kind == 'Gasto';
+  final hideMoney = isExpense && store.role == UserRole.capturista;
+  final canEdit = store.canEditRecord(record);
+  final canDelete = store.canDeleteRecord(record) && onDelete != null;
+  final hasAttachments = record.attachmentEntityPath != null && record.id != null;
+
+  final details = <(String, String)>[
+    ('Tipo de registro', record.kind),
+    ('Ciclo y parcela', resolveCycleLabel(store, record.cycleId)),
+    ('Fecha', DateFormat('dd/MM/yyyy', 'es_MX').format(record.date)),
+  ];
+
+  if (isExpense) {
+    details.add((
+      'Categoría',
+      resolveExpenseCategoryName(store, source['categoriaId']),
+    ));
+    final supplierId = source['proveedorId']?.toString();
+    if (supplierId != null && supplierId.isNotEmpty) {
+      final supplier = store.suppliers.where((s) => s.id == supplierId);
+      details.add((
+        'Proveedor',
+        supplier.isNotEmpty ? supplier.first.name : 'Proveedor #$supplierId',
+      ));
+    }
+    final receipt = source['numeroComprobante']?.toString().trim() ?? '';
+    if (receipt.isNotEmpty) {
+      details.add(('Comprobante / factura', receipt));
+    }
+    final linkedActivityId = source['actividadId']?.toString();
+    if (linkedActivityId != null && linkedActivityId.isNotEmpty) {
+      final linked = store.records.where(
+        (r) => r.kind == 'Actividad' && r.id == linkedActivityId,
+      );
+      details.add((
+        'Actividad vinculada',
+        linked.isNotEmpty
+            ? '${linked.first.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(linked.first.date)})'
+            : 'Actividad #$linkedActivityId',
+      ));
+    }
+    if (!hideMoney) {
+      final qty = parseDecimal('${source['cantidad'] ?? ''}');
+      final unitCost = parseDecimal('${source['costoUnitario'] ?? ''}');
+      final tax = parseDecimal('${source['impuesto'] ?? ''}') ?? 0;
+      final unitLabel = resolveUnitLabel(store, source['unidadId']);
+      if (qty != null && unitCost != null) {
+        details.add(('Cantidad', '${quantity.format(qty)} $unitLabel'));
+        details.add(('Costo unitario', moneyExact.format(unitCost)));
+        details.add(('Impuesto', moneyExact.format(tax)));
+      }
+      details.add(('Total del gasto', moneyExact.format(record.value ?? 0)));
+    } else {
+      details.add(('Importe', 'Restringido para tu rol'));
+    }
+  } else if (record.kind == 'Actividad') {
+    if (record.value != null && record.value! > 0) {
+      details.add(('Horas trabajadas', '${quantity.format(record.value)} h'));
+    }
+  } else if (record.kind == 'Cosecha') {
+    final unitLabel = resolveUnitLabel(store, source['unidadId']);
+    if (record.value != null) {
+      details.add((
+        'Cantidad cosechada',
+        '${quantity.format(record.value)} $unitLabel',
+      ));
+    }
+    final quality = source['calidad']?.toString() ?? '';
+    if (quality.isNotEmpty) {
+      details.add(('Calidad', quality));
+    }
+  } else if (record.kind == 'Merma') {
+    final unitLabel = resolveUnitLabel(store, source['unidadId']);
+    if (record.value != null) {
+      details.add((
+        'Cantidad mermada',
+        '${quantity.format(record.value)} $unitLabel',
+      ));
+    }
+    final stage = source['etapa']?.toString() ?? '';
+    if (stage.isNotEmpty) {
+      details.add(('Etapa', stage));
+    }
+  }
+
+  details.add((
+    isExpense || record.kind == 'Actividad'
+        ? 'Descripción / concepto'
+        : 'Observaciones',
+    record.detail.trim().isEmpty ? 'Sin descripción registrada' : record.detail,
+  ));
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (sheetContext) {
+      final bottomInset = math.max(
+        MediaQuery.viewInsetsOf(sheetContext).bottom,
+        MediaQuery.viewPaddingOf(sheetContext).bottom,
+      );
+      return SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(24, 8, 24, bottomInset + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isExpense ? 'Detalle del gasto' : 'Detalle del registro',
+                style: Theme.of(sheetContext).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                isExpense
+                    ? resolveExpenseCategoryName(store, source['categoriaId'])
+                    : record.title,
+                style: Theme.of(
+                  sheetContext,
+                ).textTheme.titleMedium?.copyWith(color: AppColors.green),
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < details.length; i++) ...[
+                        Text(
+                          details[i].$1.toUpperCase(),
+                          style: Theme.of(sheetContext).textTheme.labelSmall,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          details[i].$2,
+                          style: Theme.of(sheetContext).textTheme.bodyLarge
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        if (i < details.length - 1) const Divider(height: 18),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (hasAttachments) ...[
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    showRecordAttachmentsSheet(context, store, record);
+                  },
+                  icon: const Icon(Icons.attach_file_rounded),
+                  label: const Text('Ver o agregar archivos adjuntos'),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Row(
+                children: [
+                  if (canDelete) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.red,
+                          side: const BorderSide(color: AppColors.red),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          onDelete();
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: const Text('Eliminar'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  if (canEdit)
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          if (onEdit != null) {
+                            onEdit();
+                          } else {
+                            showRecordEditSheet(context, store, record);
+                          }
+                        },
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Editar'),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(sheetContext),
+                        child: const Text('Cerrar'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
 
 Future<void> showRecordEditSheet(
   BuildContext context,
@@ -18,6 +282,7 @@ Future<void> showRecordEditSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -43,6 +308,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
   late final TextEditingController _quantityController;
   late final TextEditingController _unitCostController;
   late final TextEditingController _taxController;
+  late final TextEditingController _receiptController;
   late DateTime _date;
   bool _isSaving = false;
 
@@ -78,6 +344,9 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
     _taxController = TextEditingController(
       text: _nonZeroValueText(_source['impuesto']),
     );
+    _receiptController = TextEditingController(
+      text: _valueText(_source['numeroComprobante']),
+    );
     _date = widget.record.date;
   }
 
@@ -88,6 +357,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
     _quantityController.dispose();
     _unitCostController.dispose();
     _taxController.dispose();
+    _receiptController.dispose();
     super.dispose();
   }
 
@@ -100,63 +370,113 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
       'Merma' => 'Editar merma',
       _ => 'Editar registro',
     };
+    final subtitle =
+        _isExpense
+            ? '${resolveExpenseCategoryName(widget.store, _source['categoriaId'])} · ${resolveCycleLabel(widget.store, widget.record.cycleId)}'
+            : '${widget.record.title} · ${resolveCycleLabel(widget.store, widget.record.cycleId)}';
+    final bottomInset = math.max(
+      MediaQuery.viewInsetsOf(context).bottom,
+      MediaQuery.viewPaddingOf(context).bottom,
+    );
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.headlineSmall),
+      child: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(24, 8, 24, bottomInset + 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 6),
+              Text(
+                subtitle,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(color: AppColors.green),
+              ),
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: _isSaving ? null : _selectDate,
+                icon: const Icon(Icons.calendar_today_outlined),
+                label: Text(
+                  'Fecha: ${DateFormat('dd/MM/yyyy', 'es_MX').format(_date)}',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _descriptionController,
+                maxLength: 500,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText:
+                      _isActivity
+                          ? 'Descripción de la actividad'
+                          : _isExpense
+                          ? 'Concepto o descripción del gasto'
+                          : 'Observaciones',
+                  hintText:
+                      _isActivity
+                          ? 'Ej. Aplicación foliar en bloque norte'
+                          : _isExpense
+                          ? 'Ej. Pago de jornales o compra de insumos'
+                          : 'Agrega observaciones adicionales',
+                ),
+              ),
+              if (_hasAmount) ...[
                 const SizedBox(height: 8),
-                Text(
-                  widget.record.title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 20),
-                OutlinedButton.icon(
-                  onPressed: _isSaving ? null : _selectDate,
-                  icon: const Icon(Icons.calendar_today_outlined),
-                  label: Text(DateFormat('dd/MM/yyyy', 'es_MX').format(_date)),
-                ),
+                ..._amountFields(),
+              ],
+              if (_isExpense) ...[
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: _descriptionController,
-                  maxLength: 500,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    labelText: _isActivity ? 'Descripción' : 'Observaciones',
+                  controller: _receiptController,
+                  maxLength: 60,
+                  decoration: const InputDecoration(
+                    labelText: 'Número de comprobante o factura (opcional)',
+                    hintText: 'Ej. FAC-001',
                   ),
                 ),
-                if (_hasAmount) ...[
-                  const SizedBox(height: 8),
-                  ..._amountFields(),
-                ],
-                const SizedBox(height: 12),
-                const InfoBanner(
-                  title: 'Antes de guardar',
-                  text:
-                      'Al guardar, el servidor verificará tus permisos, la antigüedad del registro y el estado del ciclo.',
-                  tone: AppColors.blue,
-                  icon: Icons.sync_rounded,
+              ],
+              if (widget.record.attachmentEntityPath != null &&
+                  widget.record.id != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed:
+                      _isSaving
+                          ? null
+                          : () => showRecordAttachmentsSheet(
+                            context,
+                            widget.store,
+                            widget.record,
+                          ),
+                  icon: const Icon(Icons.attach_file_rounded),
+                  label: const Text('Ver o agregar archivos adjuntos'),
                 ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
+              ],
+              const SizedBox(height: 16),
+              const InfoBanner(
+                title: 'Confirma tus cambios',
+                text:
+                    'Revisa que la fecha, la descripción y las cantidades sean correctas, y presiona «Guardar cambios».',
+                tone: AppColors.green,
+                icon: Icons.check_circle_outline_rounded,
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
                       onPressed:
                           _isSaving ? null : () => Navigator.pop(context),
                       child: const Text('Cancelar'),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
                       onPressed: _isSaving ? null : _save,
                       icon:
                           _isSaving
@@ -165,15 +485,16 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
                                 height: 18,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
+                                  color: Colors.white,
                                 ),
                               )
                               : const Icon(Icons.save_outlined),
                       label: Text(_isSaving ? 'Guardando…' : 'Guardar cambios'),
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -187,7 +508,8 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
           controller: _amountController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
-            labelText: 'Horas trabajadas',
+            labelText: 'Horas trabajadas (opcional)',
+            hintText: 'Ej. 4.5',
             suffixText: 'h',
           ),
           validator: (value) => _validateOptionalNumber(value, positive: true),
@@ -199,7 +521,10 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
         TextFormField(
           controller: _quantityController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Cantidad'),
+          decoration: InputDecoration(
+            labelText: 'Cantidad ($_unitLabel)',
+            hintText: 'Ej. 10',
+          ),
           validator: (value) => _validateNumber(value, positive: true),
           onChanged: (_) => setState(() {}),
         ),
@@ -210,8 +535,9 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
           decoration: const InputDecoration(
             labelText: 'Costo unitario',
             prefixText: '\$ ',
+            hintText: '0.00',
           ),
-          validator: (value) => _validateNumber(value),
+          validator: (value) => _validateNumber(value, positive: true),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 12),
@@ -219,16 +545,36 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
           controller: _taxController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
-            labelText: 'Impuestos',
+            labelText: 'Impuestos (opcional)',
             prefixText: '\$ ',
+            hintText: '0.00',
           ),
-          validator: (value) => _validateNumber(value),
+          validator: (value) => _validateOptionalNumber(value),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Text(
-          'Total calculado: ${moneyExact.format(_expenseTotal)}',
-          style: Theme.of(context).textTheme.titleMedium,
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppColors.greenSurface,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Total calculado',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              Text(
+                moneyExact.format(_expenseTotal),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: AppColors.darkGreen,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ];
     }
@@ -256,15 +602,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
       (_number(_quantityController) * _number(_unitCostController) +
           _number(_taxController));
 
-  String get _unitLabel {
-    final id = _source['unidadId']?.toString();
-    for (final unit in widget.store.catalogs['units'] ?? const []) {
-      if (unit['id']?.toString() == id) {
-        return '${unit['codigo'] ?? unit['nombre'] ?? 'unidades'}';
-      }
-    }
-    return 'unidades';
-  }
+  String get _unitLabel => resolveUnitLabel(widget.store, _source['unidadId']);
 
   Future<void> _selectDate() async {
     final value = await showDatePicker(
@@ -277,7 +615,16 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Revisa los campos marcados en rojo antes de guardar los cambios.',
+          ),
+        ),
+      );
+      return;
+    }
     final path = widget.record.resourcePath;
     final id = widget.record.id;
     if (path == null || id == null) {
@@ -298,6 +645,8 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
               : _number(_amountController);
     } else if (_isExpense) {
       body['descripcion'] = description.isEmpty ? null : description;
+      final receipt = _receiptController.text.trim();
+      body['numeroComprobante'] = receipt.isEmpty ? null : receipt;
       if (_isDirectExpense) {
         body['total'] = _number(_amountController).toStringAsFixed(2);
       } else {
@@ -354,7 +703,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
   }
 
   String? _validateNumber(String? value, {bool positive = false}) {
-    final parsed = double.tryParse((value ?? '').replaceAll(',', '.'));
+    final parsed = parseDecimal(value ?? '');
     if (parsed == null || !parsed.isFinite || (positive && parsed <= 0)) {
       return positive
           ? 'Ingresa una cantidad mayor que cero.'
@@ -370,13 +719,13 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
   }
 
   double _number(TextEditingController controller) =>
-      double.parse(controller.text.replaceAll(',', '.'));
+      parseDecimal(controller.text) ?? 0;
 
   String _valueText(Object? value) => value?.toString() ?? '';
 
   String _nonZeroValueText(Object? value) {
     final text = _valueText(value);
-    return double.tryParse(text.replaceAll(',', '.')) == 0 ? '' : text;
+    return (parseDecimal(text) ?? 0) == 0 ? '' : text;
   }
 }
 
@@ -405,6 +754,7 @@ Future<void> showAttachmentsSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -447,10 +797,14 @@ class _AttachmentsSheetState extends State<_AttachmentsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = math.max(
+      MediaQuery.viewInsetsOf(context).bottom,
+      MediaQuery.viewPaddingOf(context).bottom,
+    );
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+        padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -606,12 +960,28 @@ class _AttachmentsSheetState extends State<_AttachmentsSheet> {
       final dot = filename.lastIndexOf('.');
       final extension = dot > 0 ? filename.substring(dot + 1) : 'bin';
       final name = dot > 0 ? filename.substring(0, dot) : filename;
-      await FileSaver.instance.saveFile(
-        name: name,
-        bytes: file.bytes,
-        fileExtension: extension,
-        mimeType: MimeType.other,
-      );
+      try {
+        await FileSaver.instance.saveToDownloads(
+          name: name,
+          bytes: file.bytes,
+          fileExtension: extension,
+          mimeType: MimeType.other,
+        );
+      } on UnsupportedError {
+        await FileSaver.instance.saveFile(
+          name: name,
+          bytes: file.bytes,
+          fileExtension: extension,
+          mimeType: MimeType.other,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Archivo guardado en Descargas ($name.$extension).'),
+          ),
+        );
+      }
     } on ApiException catch (error) {
       _showError(error.message);
     } on PlatformException catch (error) {
