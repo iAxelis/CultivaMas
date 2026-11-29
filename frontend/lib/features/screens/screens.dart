@@ -4094,12 +4094,33 @@ class _CycleHistory extends StatelessWidget {
   }
 }
 
-class SalesScreen extends StatelessWidget {
+String _humanizeQuality(String raw) => switch (raw.toUpperCase()) {
+  'EXTRA' => 'Extra',
+  'PRIMERA' => 'Primera',
+  'SEGUNDA' => 'Segunda',
+  'TERCERA' => 'Tercera',
+  'INDUSTRIAL' || 'INDUSTRIA' => 'Industrial',
+  _ => raw,
+};
+
+class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
+
+  @override
+  State<SalesScreen> createState() => _SalesScreenState();
+}
+
+class _SalesScreenState extends State<SalesScreen> {
+  String filter = 'Vigentes';
 
   @override
   Widget build(BuildContext context) {
     final sales = context.watch<AppStore>().sales;
+    final visible = switch (filter) {
+      'Canceladas' => sales.where((item) => item.cancelled).toList(),
+      'Todas' => sales,
+      _ => sales.where((item) => !item.cancelled).toList(),
+    };
     return AppShell(
       title: 'Ventas',
       current: 'sales',
@@ -4117,10 +4138,38 @@ class SalesScreen extends StatelessWidget {
             tone: AppColors.blue,
           ),
           const SizedBox(height: 16),
-          for (final sale in sales.where((item) => !item.cancelled)) ...[
-            SaleCard(sale: sale),
-            const SizedBox(height: 12),
-          ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final option in ['Vigentes', 'Canceladas', 'Todas'])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      selected: filter == option,
+                      label: Text(option),
+                      onSelected: (_) => setState(() => filter = option),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (visible.isEmpty)
+            EmptyState(
+              title: 'Sin ventas en este filtro',
+              message:
+                  filter == 'Canceladas'
+                      ? 'No hay ventas canceladas registradas.'
+                      : 'Registra una venta o cambia el filtro para ver resultados.',
+              actionLabel: 'Ver vigentes',
+              onAction: () => setState(() => filter = 'Vigentes'),
+            )
+          else
+            for (final sale in visible) ...[
+              SaleCard(sale: sale),
+              const SizedBox(height: 12),
+            ],
         ],
       ),
     );
@@ -4134,7 +4183,13 @@ class SaleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
     final style = paymentStatusStyle(sale.status);
+    final cycleLabel = resolveCycleLabel(store, sale.cycleId);
+    final invoiceLabel =
+        sale.invoiceNumber.trim().isNotEmpty
+            ? sale.invoiceNumber.trim()
+            : 'Venta #${sale.id}';
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -4158,14 +4213,27 @@ class SaleCard extends StatelessWidget {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         Text(
-                          '${sale.id} · ${quantity.format(sale.kg)} kg',
+                          '$invoiceLabel · ${quantity.format(sale.kg)} kg',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          cycleLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
-                  StatusPill(style.label, style.color, icon: Icons.circle),
+                  if (sale.cancelled)
+                    const StatusPill(
+                      'Cancelada',
+                      AppColors.red,
+                      icon: Icons.cancel_rounded,
+                    )
+                  else
+                    StatusPill(style.label, style.color, icon: Icons.circle),
                 ],
               ),
               const Divider(height: 28),
@@ -4180,7 +4248,14 @@ class SaleCard extends StatelessWidget {
                   Expanded(
                     child: _Metric(
                       label: 'Saldo',
-                      value: money.format(sale.total - sale.paid),
+                      value: money.format(
+                        sale.cancelled
+                            ? 0
+                            : (sale.total - sale.paid).clamp(
+                              0,
+                              double.infinity,
+                            ),
+                      ),
                     ),
                   ),
                   const Icon(Icons.chevron_right_rounded),
@@ -4204,13 +4279,31 @@ class SaleDetailScreen extends StatelessWidget {
     final store = context.watch<AppStore>();
     final sale = store.sales.firstWhere((item) => item.id == id);
     final style = paymentStatusStyle(sale.status);
+    final cycleLabel = resolveCycleLabel(store, sale.cycleId);
+    final balance =
+        sale.cancelled
+            ? 0.0
+            : (sale.total - sale.paid).clamp(0.0, double.infinity);
     return Scaffold(
       appBar: AppBar(
-        title: Text('Venta ${sale.id}'),
+        title: Text(
+          sale.invoiceNumber.trim().isNotEmpty
+              ? 'Venta · ${sale.invoiceNumber}'
+              : 'Venta #${sale.id}',
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
-            child: Center(child: StatusPill(style.label, style.color)),
+            child: Center(
+              child:
+                  sale.cancelled
+                      ? const StatusPill(
+                        'Cancelada',
+                        AppColors.red,
+                        icon: Icons.cancel_rounded,
+                      )
+                      : StatusPill(style.label, style.color),
+            ),
           ),
         ],
       ),
@@ -4219,32 +4312,151 @@ class SaleDetailScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
           children: [
+            if (sale.cancelled) ...[
+              const InfoBanner(
+                title: 'Venta cancelada',
+                text:
+                    'Esta venta fue cancelada. Su volumen en kilogramos se reintegró al inventario disponible del ciclo.',
+                tone: AppColors.red,
+                icon: Icons.cancel_rounded,
+              ),
+              const SizedBox(height: 16),
+            ],
             HeroCard(
               eyebrow: 'Total de la venta',
               value: money.format(sale.total),
               subtitle: '${quantity.format(sale.kg)} kg · ${sale.client}',
             ),
             const SizedBox(height: 20),
-            const SectionTitle('Resumen'),
+            const SectionTitle('Resumen de la operación'),
             const SizedBox(height: 12),
             Card(
               child: Column(
                 children: [
                   ListTile(
-                    title: const Text('Cantidad'),
+                    leading: const IconBox(Icons.person_outline_rounded),
+                    title: const Text('Cliente'),
+                    trailing: Text(sale.client),
+                  ),
+                  ListTile(
+                    leading: const IconBox(Icons.grass_rounded),
+                    title: const Text('Ciclo y parcela'),
+                    trailing: Text(cycleLabel),
+                  ),
+                  ListTile(
+                    leading: const IconBox(Icons.receipt_outlined),
+                    title: const Text('Factura / comprobante'),
+                    trailing: Text(
+                      sale.invoiceNumber.trim().isEmpty
+                          ? 'Sin número registrado'
+                          : sale.invoiceNumber,
+                    ),
+                  ),
+                  if (sale.date != null)
+                    ListTile(
+                      leading: const IconBox(Icons.calendar_today_rounded),
+                      title: const Text('Fecha de venta'),
+                      trailing: Text(shortDate.format(sale.date!)),
+                    ),
+                  ListTile(
+                    leading: const IconBox(Icons.event_rounded),
+                    title: const Text('Fecha límite de pago'),
+                    trailing: Text(shortDate.format(sale.dueDate)),
+                  ),
+                  ListTile(
+                    leading: const IconBox(Icons.scale_rounded),
+                    title: const Text('Cantidad total vendida'),
                     trailing: Text('${quantity.format(sale.kg)} kg'),
                   ),
                   ListTile(
-                    title: const Text('Precio promedio'),
+                    leading: const IconBox(Icons.sell_rounded),
+                    title: const Text('Precio promedio por kg'),
                     trailing: Text(
                       moneyExact.format(
                         sale.kg == 0 ? 0 : sale.total / sale.kg,
                       ),
                     ),
                   ),
+                  if (sale.discount > 0 || sale.tax > 0)
+                    ListTile(
+                      leading: const IconBox(Icons.calculate_outlined),
+                      title: const Text('Subtotal antes de ajustes'),
+                      trailing: Text(moneyExact.format(sale.subtotal)),
+                    ),
+                  if (sale.discount > 0)
+                    ListTile(
+                      leading: const IconBox(Icons.discount_outlined),
+                      title: const Text('Descuento aplicado'),
+                      trailing: Text('- ${moneyExact.format(sale.discount)}'),
+                    ),
+                  if (sale.tax > 0)
+                    ListTile(
+                      leading: const IconBox(Icons.account_balance_outlined),
+                      title: const Text('Impuesto trasladado'),
+                      trailing: Text('+ ${moneyExact.format(sale.tax)}'),
+                    ),
+                  ListTile(
+                    leading: const IconBox(Icons.payments_rounded),
+                    title: const Text('Cobrado / Saldo pendiente'),
+                    trailing: Text(
+                      '${moneyExact.format(sale.paid)} / ${moneyExact.format(balance)}',
+                    ),
+                  ),
+                  if (sale.notes.trim().isNotEmpty)
+                    ListTile(
+                      leading: const IconBox(Icons.notes_rounded),
+                      title: const Text('Notas / condiciones'),
+                      subtitle: Text(sale.notes.trim()),
+                    ),
                 ],
               ),
             ),
+            if (sale.lines.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              const SectionTitle('Desglose de producto vendido'),
+              const SizedBox(height: 12),
+              Card(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < sale.lines.length; i++) ...[
+                      Builder(
+                        builder: (context) {
+                          final line = sale.lines[i];
+                          return ListTile(
+                            leading: const IconBox(Icons.inventory_2_rounded),
+                            title: Text(
+                              '${quantity.format(line.quantity)} ${line.unitLabel} · Calidad ${_humanizeQuality(line.quality)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              [
+                                'Precio unitario: ${moneyExact.format(line.unitPrice)}',
+                                'Equivalente: ${quantity.format(line.equivalentKg)} kg',
+                                if (line.harvestId != null &&
+                                    line.harvestId!.isNotEmpty)
+                                  'Cosecha #${line.harvestId}',
+                              ].join(' · '),
+                            ),
+                            trailing: Text(
+                              moneyExact.format(line.subtotal),
+                              style: Theme.of(
+                                context,
+                              ).textTheme.titleMedium?.copyWith(
+                                color: AppColors.darkGreen,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (i < sale.lines.length - 1) const Divider(height: 1),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             const SectionTitle('Archivos de la venta'),
             Card(
@@ -4273,7 +4485,7 @@ class SaleDetailScreen extends StatelessWidget {
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed:
-                  sale.paid >= sale.total
+                  sale.cancelled || sale.paid >= sale.total
                       ? null
                       : () => context.push('/form/payment?sale=${sale.id}'),
               icon: const Icon(Icons.add_rounded),
@@ -5261,39 +5473,57 @@ class _PropertiesModule extends StatelessWidget {
                       leading: const IconBox(Icons.landscape_rounded),
                       title: Text(parcel.name),
                       subtitle: Text(
-                        '${parcel.area.toStringAsFixed(1)} ha · ${parcel.soil}',
+                        '${parcel.area.toStringAsFixed(1)} ha · ${parcel.soil}'
+                        '${parcel.coordinates.trim().isEmpty || parcel.coordinates.trim() == ',' ? '' : ' · Coord. ${parcel.coordinates}'}',
                       ),
-                      trailing:
-                          canEdit
-                              ? PopupMenuButton<String>(
-                                tooltip: 'Acciones de la parcela',
-                                onSelected: (value) {
-                                  if (value == 'edit') {
-                                    context.push(
-                                      '/catalog-form/parcel?id=${parcel.id}',
-                                    );
-                                  } else if (value == 'delete') {
-                                    _deleteResource(
-                                      context,
-                                      store,
-                                      path: 'parcelas/${parcel.id}',
-                                      label: 'parcela',
-                                    );
-                                  }
-                                },
-                                itemBuilder:
-                                    (_) => const [
-                                      PopupMenuItem(
-                                        value: 'edit',
-                                        child: Text('Editar parcela'),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text('Dar de baja'),
-                                      ),
-                                    ],
-                              )
-                              : null,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          StatusPill(
+                            switch (parcel.status) {
+                              'EN_USO' => 'En uso',
+                              'DESCANSO' => 'En descanso',
+                              'INACTIVA' => 'Inactiva',
+                              _ => 'Disponible',
+                            },
+                            switch (parcel.status) {
+                              'EN_USO' => AppColors.blue,
+                              'DESCANSO' => AppColors.amber,
+                              'INACTIVA' => AppColors.tertiaryInk,
+                              _ => AppColors.green,
+                            },
+                          ),
+                          if (canEdit)
+                            PopupMenuButton<String>(
+                              tooltip: 'Acciones de la parcela',
+                              onSelected: (value) {
+                                if (value == 'edit') {
+                                  context.push(
+                                    '/catalog-form/parcel?id=${parcel.id}',
+                                  );
+                                } else if (value == 'delete') {
+                                  _deleteResource(
+                                    context,
+                                    store,
+                                    path: 'parcelas/${parcel.id}',
+                                    label: 'parcela',
+                                  );
+                                }
+                              },
+                              itemBuilder:
+                                  (_) => const [
+                                    PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text('Editar parcela'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text('Dar de baja'),
+                                    ),
+                                  ],
+                            ),
+                        ],
+                      ),
                     ),
                 ],
               ),
@@ -5321,6 +5551,17 @@ class _PropertiesModule extends StatelessWidget {
   }
 }
 
+String _humanizeClientChannel(String raw) => switch (raw.toUpperCase()) {
+  'MERCADO_MAYOREO' => 'Mercado de mayoreo',
+  'DISTRIBUIDOR' => 'Distribuidor',
+  'SUPERMERCADO' => 'Supermercado',
+  'RESTAURANTE' => 'Restaurante',
+  'EXPORTADOR' => 'Exportador',
+  'MENUDEO' => 'Menudeo',
+  'OTRO' => 'Otro canal',
+  _ => raw,
+};
+
 class _ClientsModule extends StatelessWidget {
   const _ClientsModule();
 
@@ -5329,7 +5570,8 @@ class _ClientsModule extends StatelessWidget {
     final store = context.watch<AppStore>();
     final channels = <String, int>{};
     for (final client in store.clients.where((item) => item.active)) {
-      channels.update(client.kind, (count) => count + 1, ifAbsent: () => 1);
+      final label = _humanizeClientChannel(client.kind);
+      channels.update(label, (count) => count + 1, ifAbsent: () => 1);
     }
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
@@ -5375,7 +5617,7 @@ class _ClientsModule extends StatelessWidget {
                     ),
                     title: Text(client.name),
                     subtitle: Text(
-                      '${client.rfc.isEmpty ? 'Sin RFC' : client.rfc} · ${client.kind}\n'
+                      '${client.rfc.isEmpty ? 'Sin RFC' : client.rfc} · ${_humanizeClientChannel(client.kind)}\n'
                       '${client.phone.isEmpty ? 'Sin teléfono' : client.phone} · '
                       '${client.email.isEmpty ? 'Sin correo' : client.email}',
                     ),
@@ -5578,7 +5820,15 @@ class _UserCard extends StatelessWidget {
           color: user.active ? AppColors.green : AppColors.tertiaryInk,
         ),
         title: Text(user.name),
-        subtitle: Text(permissions),
+        subtitle: Text(
+          [
+            [
+              if (user.email.trim().isNotEmpty) user.email.trim(),
+              if (user.phone.trim().isNotEmpty) user.phone.trim(),
+            ].join(' · '),
+            permissions,
+          ].where((line) => line.isNotEmpty).join('\n'),
+        ),
         trailing: PopupMenuButton<String>(
           tooltip: 'Acciones del usuario',
           onSelected: (value) {
@@ -5621,6 +5871,22 @@ class _UserCard extends StatelessWidget {
                     title: Text(user.active ? 'Desactivar' : 'Reactivar'),
                   ),
                 ),
+                if (user.id != null &&
+                    user != context.read<AppStore>().currentUser)
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        Icons.person_remove_outlined,
+                        color: AppColors.red,
+                      ),
+                      title: Text(
+                        'Dar de baja',
+                        style: TextStyle(color: AppColors.red),
+                      ),
+                    ),
+                  ),
               ],
           child: StatusPill(
             user.active ? user.role.name.toUpperCase() : 'INACTIVO',
@@ -5920,13 +6186,31 @@ class _AlertDetailRow extends StatelessWidget {
   );
 }
 
-class _ComparisonModule extends StatelessWidget {
+class _ComparisonModule extends StatefulWidget {
   const _ComparisonModule();
 
   @override
+  State<_ComparisonModule> createState() => _ComparisonModuleState();
+}
+
+class _ComparisonModuleState extends State<_ComparisonModule> {
+  String? leftCycleId;
+  String? rightCycleId;
+  String? selectedParcelFilter;
+
+  String _cycleOptionLabel(FarmCycle cycle) {
+    final status = cycleStatusStyle(cycle.status).label;
+    final title =
+        cycle.displayName.isNotEmpty
+            ? '${cycle.crop} (${cycle.displayName})'
+            : cycle.crop;
+    return '$title · ${cycle.parcel} [$status]';
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final cycles = context.watch<AppStore>().cycles;
-    if (cycles.length < 2) {
+    final allCycles = context.watch<AppStore>().cycles;
+    if (allCycles.length < 2) {
       return EmptyState(
         title: 'Se necesitan dos ciclos',
         message:
@@ -5935,22 +6219,121 @@ class _ComparisonModule extends StatelessWidget {
         onAction: () => context.push('/cycles'),
       );
     }
-    final left = cycles[0];
-    final right = cycles[1];
+    final parcels = allCycles.map((c) => c.parcel).toSet().toList();
+    if (selectedParcelFilter != null &&
+        !parcels.contains(selectedParcelFilter)) {
+      selectedParcelFilter = null;
+    }
+    final filteredCycles =
+        selectedParcelFilter == null
+            ? allCycles
+            : allCycles
+                .where((c) => c.parcel == selectedParcelFilter)
+                .toList();
+    final cycles = filteredCycles.length >= 2 ? filteredCycles : allCycles;
+
+    final leftId =
+        cycles.any((c) => c.id == leftCycleId) ? leftCycleId! : cycles[0].id;
+    final rightId =
+        cycles.any((c) => c.id == rightCycleId && c.id != leftId)
+            ? rightCycleId!
+            : cycles
+                .firstWhere((c) => c.id != leftId, orElse: () => cycles[1])
+                .id;
+    final left = cycles.firstWhere((c) => c.id == leftId);
+    final right = cycles.firstWhere((c) => c.id == rightId);
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         const InfoBanner(
-          text: 'Comparación con datos sincronizados de los ciclos.',
+          title: 'Comparativo entre ciclos',
+          text:
+              'Selecciona dos ciclos (por ejemplo, de la misma parcela en distintas temporadas) para comparar costos, rendimiento y rentabilidad.',
           tone: AppColors.green,
+          icon: Icons.compare_arrows_rounded,
         ),
+        if (parcels.length > 1) ...[
+          const SizedBox(height: 16),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: FilterChip(
+                    selected: selectedParcelFilter == null,
+                    label: const Text('Todas las parcelas'),
+                    onSelected:
+                        (_) => setState(() => selectedParcelFilter = null),
+                  ),
+                ),
+                for (final parcelName in parcels)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      selected: selectedParcelFilter == parcelName,
+                      label: Text(parcelName),
+                      onSelected:
+                          (_) => setState(
+                            () => selectedParcelFilter = parcelName,
+                          ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(child: Text('${left.crop} · ${left.parcel}')),
-            const SizedBox(width: 12),
-            Expanded(child: Text('${right.crop} · ${right.parcel}')),
-          ],
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: left.id,
+                  decoration: const InputDecoration(
+                    labelText: 'Ciclo base (izquierda)',
+                  ),
+                  items: [
+                    for (final cycle in cycles)
+                      DropdownMenuItem(
+                        value: cycle.id,
+                        child: Text(
+                          _cycleOptionLabel(cycle),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => leftCycleId = value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: right.id,
+                  decoration: const InputDecoration(
+                    labelText: 'Ciclo a comparar (derecha)',
+                  ),
+                  items: [
+                    for (final cycle in cycles)
+                      DropdownMenuItem(
+                        value: cycle.id,
+                        child: Text(
+                          _cycleOptionLabel(cycle),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => rightCycleId = value);
+                  },
+                ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 20),
         Card(
@@ -5959,23 +6342,30 @@ class _ComparisonModule extends StatelessWidget {
             child: Column(
               children: [
                 MiniBar(
-                  label: 'Margen · ${left.crop}',
+                  label:
+                      'Margen · ${left.displayName.isNotEmpty ? left.displayName : left.crop}',
                   value: '${(left.margin * 100).toStringAsFixed(2)}%',
                   progress: left.margin.clamp(0, 1).toDouble(),
                   color: left.profit < 0 ? AppColors.red : AppColors.green,
                 ),
                 const SizedBox(height: 16),
                 MiniBar(
-                  label: 'Margen · ${right.crop}',
+                  label:
+                      'Margen · ${right.displayName.isNotEmpty ? right.displayName : right.crop}',
                   value: '${(right.margin * 100).toStringAsFixed(2)}%',
                   progress: right.margin.clamp(0, 1).toDouble(),
                   color: right.profit < 0 ? AppColors.red : AppColors.green,
                 ),
                 const Divider(height: 32),
                 _ComparisonRow(
-                  label: 'Costo / kg',
-                  left: money.format(left.costPerKg),
-                  right: money.format(right.costPerKg),
+                  label: 'Superficie',
+                  left: '${left.area.toStringAsFixed(1)} ha',
+                  right: '${right.area.toStringAsFixed(1)} ha',
+                ),
+                _ComparisonRow(
+                  label: 'Cosechado',
+                  left: '${quantity.format(left.harvestedKg)} kg',
+                  right: '${quantity.format(right.harvestedKg)} kg',
                 ),
                 _ComparisonRow(
                   label: 'Rendimiento / ha',
@@ -5983,6 +6373,26 @@ class _ComparisonModule extends StatelessWidget {
                       '${quantity.format(left.area == 0 ? 0 : left.harvestedKg / left.area)} kg',
                   right:
                       '${quantity.format(right.area == 0 ? 0 : right.harvestedKg / right.area)} kg',
+                ),
+                _ComparisonRow(
+                  label: 'Costo total',
+                  left: money.format(left.cost),
+                  right: money.format(right.cost),
+                ),
+                _ComparisonRow(
+                  label: 'Costo / kg',
+                  left: moneyExact.format(left.costPerKg),
+                  right: moneyExact.format(right.costPerKg),
+                ),
+                _ComparisonRow(
+                  label: 'Ingresos',
+                  left: money.format(left.income),
+                  right: money.format(right.income),
+                ),
+                _ComparisonRow(
+                  label: 'Precio / kg',
+                  left: moneyExact.format(left.pricePerKg),
+                  right: moneyExact.format(right.pricePerKg),
                 ),
                 _ComparisonRow(
                   label: 'ROI',
@@ -6158,51 +6568,87 @@ Future<void> _createExpenseCategory(
   final name = TextEditingController();
   final description = TextEditingController();
   final formKey = GlobalKey<FormState>();
+  int? parentCategoryId;
+  final rootOptions = <DropdownMenuItem<int?>>[
+    const DropdownMenuItem<int?>(
+      value: null,
+      child: Text('Categoría principal (raíz)'),
+    ),
+  ];
+  final seenParentIds = <int>{};
+  for (final cat in store.catalogs['expenseCategories'] ?? const []) {
+    final id = int.tryParse('${cat['id'] ?? ''}');
+    if (id != null && seenParentIds.add(id)) {
+      rootOptions.add(
+        DropdownMenuItem<int?>(
+          value: id,
+          child: Text('${cat['nombre'] ?? 'Categoría #$id'}'),
+        ),
+      );
+    }
+  }
   final confirmed = await showDialog<bool>(
     context: context,
     builder:
-        (dialogContext) => AlertDialog(
-          title: const Text('Nueva categoría'),
-          content: Form(
-            key: formKey,
-            autovalidateMode: AutovalidateMode.onUserInteraction,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: name,
-                  maxLength: 100,
-                  decoration: const InputDecoration(labelText: 'Nombre'),
-                  validator:
-                      (value) =>
-                          (value ?? '').trim().length < 2
-                              ? 'Escribe al menos 2 caracteres.'
-                              : null,
-                ),
-                TextFormField(
-                  controller: description,
-                  maxLength: 255,
-                  decoration: const InputDecoration(
-                    labelText: 'Descripción (opcional)',
+        (dialogContext) => StatefulBuilder(
+          builder:
+              (dialogContext, setDialogState) => AlertDialog(
+                title: const Text('Nueva categoría o subcategoría'),
+                content: Form(
+                  key: formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (rootOptions.length > 1) ...[
+                        DropdownButtonFormField<int?>(
+                          initialValue: parentCategoryId,
+                          decoration: const InputDecoration(
+                            labelText: 'Nivel / categoría padre',
+                          ),
+                          items: rootOptions,
+                          onChanged:
+                              (value) => setDialogState(
+                                () => parentCategoryId = value,
+                              ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      TextFormField(
+                        controller: name,
+                        maxLength: 100,
+                        decoration: const InputDecoration(labelText: 'Nombre'),
+                        validator:
+                            (value) =>
+                                (value ?? '').trim().length < 2
+                                    ? 'Escribe al menos 2 caracteres.'
+                                    : null,
+                      ),
+                      TextFormField(
+                        controller: description,
+                        maxLength: 255,
+                        decoration: const InputDecoration(
+                          labelText: 'Descripción (opcional)',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(dialogContext, true);
-                }
-              },
-              child: const Text('Guardar'),
-            ),
-          ],
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      if (formKey.currentState!.validate()) {
+                        Navigator.pop(dialogContext, true);
+                      }
+                    },
+                    child: const Text('Guardar'),
+                  ),
+                ],
+              ),
         ),
   );
   if (confirmed == true && context.mounted) {
@@ -6213,6 +6659,7 @@ Future<void> _createExpenseCategory(
           'nombre': name.text.trim(),
           if (description.text.trim().isNotEmpty)
             'descripcion': description.text.trim(),
+          if (parentCategoryId != null) 'categoriaPadreId': parentCategoryId,
         },
       );
       if (context.mounted) {
@@ -6247,12 +6694,14 @@ class _CategoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = '${category['nombre']}';
+    final description = '${category['descripcion'] ?? ''}'.trim();
     final children = category['subcategorias'];
     final isCustom = category['esPersonalizada'] == true;
     return Card(
       child: ExpansionTile(
         leading: const IconBox(Icons.account_tree_rounded),
         title: Text(title),
+        subtitle: description.isEmpty ? null : Text(description),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -6268,18 +6717,27 @@ class _CategoryCard extends StatelessWidget {
         children: [
           if (children is List)
             for (final child in children.whereType<Map>())
-              ListTile(
-                contentPadding: const EdgeInsets.only(left: 72, right: 16),
-                title: Text('${child['nombre']}'),
-                trailing:
-                    child['esPersonalizada'] == true
-                        ? IconButton(
-                          tooltip: 'Eliminar subcategoría personalizada',
-                          onPressed:
-                              () => onDelete(child['id'], '${child['nombre']}'),
-                          icon: const Icon(Icons.delete_outline_rounded),
-                        )
-                        : const Icon(Icons.drag_handle_rounded),
+              Builder(
+                builder: (context) {
+                  final childDesc = '${child['descripcion'] ?? ''}'.trim();
+                  return ListTile(
+                    contentPadding: const EdgeInsets.only(left: 72, right: 16),
+                    title: Text('${child['nombre']}'),
+                    subtitle: childDesc.isEmpty ? null : Text(childDesc),
+                    trailing:
+                        child['esPersonalizada'] == true
+                            ? IconButton(
+                              tooltip: 'Eliminar subcategoría personalizada',
+                              onPressed:
+                                  () => onDelete(
+                                    child['id'],
+                                    '${child['nombre']}',
+                                  ),
+                              icon: const Icon(Icons.delete_outline_rounded),
+                            )
+                            : const Icon(Icons.drag_handle_rounded),
+                  );
+                },
               ),
         ],
       ),
@@ -6321,7 +6779,12 @@ class _SuppliersModule extends StatelessWidget {
                   ListTile(
                     leading: const IconBox(Icons.storefront_rounded),
                     title: Text(supplier.name),
-                    subtitle: Text('${supplier.kind} · ${supplier.detail}'),
+                    subtitle: Text(
+                      '${supplier.rfc.isEmpty ? 'Sin RFC' : supplier.rfc}'
+                      '${supplier.address.isEmpty ? '' : ' · ${supplier.address}'}\n'
+                      '${supplier.phone.isEmpty ? 'Sin teléfono' : supplier.phone} · '
+                      '${supplier.email.isEmpty ? 'Sin correo' : supplier.email}',
+                    ),
                     trailing:
                         store.isAuthenticated
                             ? PopupMenuButton<String>(
@@ -6433,12 +6896,22 @@ class _ReportsModuleState extends State<_ReportsModule> {
         if (cycles.isNotEmpty)
           DropdownButtonFormField<String>(
             initialValue: activeSelection,
-            decoration: const InputDecoration(labelText: 'Ciclo'),
+            decoration: const InputDecoration(
+              labelText: 'Filtrar por ciclo (o ver todos)',
+            ),
             items: [
+              const DropdownMenuItem<String>(
+                value: null,
+                child: Text('Todos los ciclos'),
+              ),
               for (final cycle in cycles)
                 DropdownMenuItem(
                   value: cycle.id,
-                  child: Text('${cycle.crop} · ${cycle.parcel}'),
+                  child: Text(
+                    cycle.displayName.isEmpty
+                        ? '${cycle.crop} · ${cycle.parcel}'
+                        : '${cycle.crop} (${cycle.displayName}) · ${cycle.parcel}',
+                  ),
                 ),
             ],
             onChanged: (value) => setState(() => selectedCycleId = value),
@@ -6540,34 +7013,288 @@ class _ReportsModuleState extends State<_ReportsModule> {
                   ListTile(
                     leading: const IconBox(Icons.assessment_rounded),
                     title: Text('${cycle.crop} · ${cycle.parcel}'),
-                    subtitle: Text('Estado: ${cycle.status.name}'),
+                    subtitle: Text(
+                      [
+                        if (cycle.displayName.isNotEmpty) cycle.displayName,
+                        'Estado: ${cycleStatusStyle(cycle.status).label}',
+                      ].join(' · '),
+                    ),
+                    trailing:
+                        activeSelection == null
+                            ? TextButton(
+                              onPressed:
+                                  () => setState(
+                                    () => selectedCycleId = cycle.id,
+                                  ),
+                              child: const Text('Ver desglose'),
+                            )
+                            : null,
+                  ),
+                  ListTile(
+                    title: const Text('Superficie sembrada'),
+                    trailing: Text('${cycle.area} ha'),
                   ),
                   ListTile(
                     title: const Text('Costo total'),
                     trailing: Text(money.format(cycle.cost)),
                   ),
                   ListTile(
-                    title: const Text('Ingresos'),
+                    title: const Text('Ingresos facturados'),
                     trailing: Text(money.format(cycle.income)),
                   ),
                   ListTile(
-                    title: const Text('Ganancia'),
+                    title: const Text('Ganancia / Pérdida'),
                     trailing: Text(money.format(cycle.profit)),
                   ),
                   ListTile(
-                    title: const Text('Cosecha'),
-                    trailing: Text('${quantity.format(cycle.harvestedKg)} kg'),
+                    title: const Text('Margen / ROI'),
+                    trailing: Text(
+                      '${(cycle.margin * 100).toStringAsFixed(1)}% · ${(cycle.roi * 100).toStringAsFixed(1)}%',
+                    ),
                   ),
                   ListTile(
-                    title: const Text('Costo por kg'),
-                    trailing: Text(money.format(cycle.costPerKg)),
+                    title: const Text('Cosechado / Disponible'),
+                    trailing: Text(
+                      '${quantity.format(cycle.harvestedKg)} / ${quantity.format(store.availableKg(cycle))} kg',
+                    ),
+                  ),
+                  ListTile(
+                    title: const Text('Costo por kg / Precio promedio'),
+                    trailing: Text(
+                      '${moneyExact.format(cycle.costPerKg)} / ${moneyExact.format(cycle.pricePerKg)}',
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
           ],
+        if (activeSelection != null) ...[
+          const SizedBox(height: 8),
+          _CycleAnalyticsBreakdown(
+            key: ValueKey('analytics-$activeSelection'),
+            store: store,
+            cycleId: activeSelection,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+class _CycleAnalyticsBreakdown extends StatefulWidget {
+  const _CycleAnalyticsBreakdown({
+    required this.store,
+    required this.cycleId,
+    super.key,
+  });
+
+  final AppStore store;
+  final String cycleId;
+
+  @override
+  State<_CycleAnalyticsBreakdown> createState() =>
+      _CycleAnalyticsBreakdownState();
+}
+
+class _CycleAnalyticsBreakdownState extends State<_CycleAnalyticsBreakdown> {
+  late Future<
+    (
+      List<Map<String, dynamic>>,
+      List<Map<String, dynamic>>,
+      List<Map<String, dynamic>>,
+    )
+  >
+  _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<
+    (
+      List<Map<String, dynamic>>,
+      List<Map<String, dynamic>>,
+      List<Map<String, dynamic>>,
+    )
+  >
+  _load() async {
+    Future<List<Map<String, dynamic>>> safeList(String subPath) async {
+      try {
+        return await widget.store.listResource(
+          'reportes/ciclos/${widget.cycleId}/$subPath',
+        );
+      } on ApiException {
+        return const [];
+      }
+    }
+
+    final results = await Future.wait([
+      safeList('costos-por-categoria'),
+      safeList('costos-por-actividad'),
+      safeList('mermas'),
+    ]);
+    return (results[0], results[1], results[2]);
+  }
+
+  double _num(Object? raw) => double.tryParse('${raw ?? 0}') ?? 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<
+      (
+        List<Map<String, dynamic>>,
+        List<Map<String, dynamic>>,
+        List<Map<String, dynamic>>,
+      )
+    >(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final data = snapshot.data;
+        final byCategory = data?.$1 ?? const [];
+        final byActivity = data?.$2 ?? const [];
+        final losses = data?.$3 ?? const [];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SectionTitle('Costos por categoría'),
+            const SizedBox(height: 12),
+            if (byCategory.isEmpty)
+              const InfoBanner(
+                title: 'Sin gastos por categoría',
+                text: 'Este ciclo aún no registra gastos categorizados.',
+                tone: AppColors.blue,
+              )
+            else
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < byCategory.length; i++) ...[
+                        Builder(
+                          builder: (context) {
+                            final row = byCategory[i];
+                            final name =
+                                '${row['categoriaRaiz'] ?? row['categoria'] ?? 'Categoría'}';
+                            final amount = _num(row['monto']);
+                            final pct = _num(row['porcentaje']);
+                            return MiniBar(
+                              label: '$name (${pct.toStringAsFixed(1)}%)',
+                              value: moneyExact.format(amount),
+                              progress: (pct / 100).clamp(0.0, 1.0),
+                              color: AppColors.earth,
+                            );
+                          },
+                        ),
+                        if (i < byCategory.length - 1)
+                          const SizedBox(height: 14),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 20),
+            const SectionTitle('Costos y horas por actividad'),
+            const SizedBox(height: 12),
+            if (byActivity.isEmpty)
+              const InfoBanner(
+                title: 'Sin actividades registradas',
+                text:
+                    'Cuando se registren labores y gastos vinculados a ellas, verás su costo acumulado aquí.',
+                tone: AppColors.blue,
+              )
+            else
+              Card(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < byActivity.length; i++) ...[
+                      Builder(
+                        builder: (context) {
+                          final row = byActivity[i];
+                          final name = '${row['tipoActividad'] ?? 'Actividad'}';
+                          final count = row['numeroActividades'] ?? 0;
+                          final hours = _num(row['horasTotales']);
+                          final cost = _num(row['costoTotal']);
+                          return ListTile(
+                            leading: const IconBox(Icons.agriculture_rounded),
+                            title: Text(name),
+                            subtitle: Text(
+                              '$count labores · ${quantity.format(hours)} h trabajadas',
+                            ),
+                            trailing: Text(
+                              moneyExact.format(cost),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (i < byActivity.length - 1) const Divider(height: 1),
+                    ],
+                  ],
+                ),
+              ),
+            const SizedBox(height: 20),
+            const SectionTitle('Desglose de mermas'),
+            const SizedBox(height: 12),
+            if (losses.isEmpty)
+              const InfoBanner(
+                title: 'Sin mermas en este ciclo',
+                text: 'No se han registrado pérdidas en campo ni poscosecha.',
+                tone: AppColors.green,
+              )
+            else
+              Card(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < losses.length; i++) ...[
+                      Builder(
+                        builder: (context) {
+                          final row = losses[i];
+                          final reason = '${row['motivo'] ?? 'Merma'}';
+                          final stage = '${row['etapa'] ?? ''}'.toUpperCase();
+                          final kg = _num(row['kgMerma']);
+                          final stageLabel = switch (stage) {
+                            'CAMPO' => 'En campo (no resta stock)',
+                            'POSCOSECHA' => 'Poscosecha (resta stock)',
+                            'TRANSPORTE' => 'Transporte (resta stock)',
+                            'ALMACEN' => 'Almacén (resta stock)',
+                            _ => stage,
+                          };
+                          return ListTile(
+                            leading: const IconBox(
+                              Icons.compost_rounded,
+                              color: AppColors.earth,
+                            ),
+                            title: Text(reason),
+                            subtitle: Text(stageLabel),
+                            trailing: Text(
+                              '${quantity.format(kg)} kg',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (i < losses.length - 1) const Divider(height: 1),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

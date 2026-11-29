@@ -588,6 +588,8 @@ class AppStore extends ChangeNotifier {
     final parcelsByProperty = <String, List<Parcel>>{};
     for (final row in parcelRows) {
       final propertyId = _id(row['predioId']);
+      final lat = '${row['latitud'] ?? ''}'.trim();
+      final lng = '${row['longitud'] ?? ''}'.trim();
       parcelsByProperty
           .putIfAbsent(propertyId, () => [])
           .add(
@@ -599,7 +601,9 @@ class AppStore extends ChangeNotifier {
                 row['tipoSueloNombre'],
                 fallback: 'Sin tipo de suelo',
               ),
-              coordinates: '${row['latitud'] ?? ''}, ${row['longitud'] ?? ''}',
+              coordinates:
+                  lat.isNotEmpty && lng.isNotEmpty ? '$lat, $lng' : '',
+              status: _text(row['estado'], fallback: 'DISPONIBLE'),
             ),
           );
     }
@@ -747,19 +751,55 @@ class AppStore extends ChangeNotifier {
     final unitFactors = {
       for (final unit in units) _id(unit['id']): _decimal(unit['factorABase']),
     };
+    final unitLabels = {
+      for (final unit in units)
+        _id(unit['id']): _text(
+          unit['nombre'],
+          fallback: _text(unit['codigo'], fallback: 'kg'),
+        ),
+    };
     sales
       ..clear()
       ..addAll(
         rows.map((row) {
           final lineItems = row['renglones'];
-          final kg =
-              lineItems is List
-                  ? lineItems.fold<double>(0, (sum, line) {
-                    if (line is! Map) return sum;
-                    final factor = unitFactors[_id(line['unidadId'])] ?? 1;
-                    return sum + _decimal(line['cantidad']) * factor;
-                  })
-                  : 0.0;
+          final parsedLines = <SaleLineItem>[];
+          var kg = 0.0;
+          if (lineItems is List) {
+            for (final line in lineItems) {
+              if (line is! Map) continue;
+              final unitIdStr = _id(line['unidadId']);
+              final factor = unitFactors[unitIdStr] ?? 1;
+              final qty = _decimal(line['cantidad']);
+              final eqKg = qty * factor;
+              kg += eqKg;
+              final lineUnitObj = line['unidad'];
+              final lineUnitLabel =
+                  lineUnitObj is Map
+                      ? _text(
+                        lineUnitObj['nombre'],
+                        fallback: _text(
+                          lineUnitObj['codigo'],
+                          fallback: unitLabels[unitIdStr] ?? 'kg',
+                        ),
+                      )
+                      : _text(
+                        line['unidadNombre'],
+                        fallback: unitLabels[unitIdStr] ?? 'kg',
+                      );
+              parsedLines.add(
+                SaleLineItem(
+                  quantity: qty,
+                  unitId: unitIdStr,
+                  unitLabel: lineUnitLabel,
+                  unitPrice: _decimal(line['precioUnitario']),
+                  quality: _text(line['calidad'], fallback: 'PRIMERA'),
+                  equivalentKg: eqKg,
+                  harvestId: line['cosechaId']?.toString(),
+                ),
+              );
+            }
+          }
           return Sale(
             id: _id(row['id']),
             client: _text(row['clienteNombre'], fallback: 'Cliente'),
@@ -767,8 +807,14 @@ class AppStore extends ChangeNotifier {
             kg: kg,
             total: _decimal(row['total']),
             paid: _decimal(row['totalCobrado']),
-            dueDate: _date(row['fechaLimitePago']),
+            dueDate: _date(row['fechaLimitePago'] ?? row['fecha']),
             cancelled: row['estado'] == 'CANCELADA',
+            date: _tryDate(row['fecha']),
+            invoiceNumber: _text(row['numeroFactura']),
+            discount: _decimal(row['descuento']),
+            tax: _decimal(row['impuesto']),
+            notes: _text(row['notas']),
+            lines: parsedLines,
           );
         }),
       );
@@ -965,20 +1011,37 @@ class AppStore extends ChangeNotifier {
   }
 
   void _loadAudit(List<Map<String, dynamic>> rows) {
+    final userNamesById = {
+      for (final u in users)
+        if (u.id != null) u.id!: u.name,
+    };
     auditEntries
       ..clear()
       ..addAll(
-        rows.map(
-          (row) => AuditEntry(
+        rows.map((row) {
+          final uid = row['usuarioId']?.toString() ?? '';
+          final userObj = row['usuario'];
+          final userName =
+              userObj is Map
+                  ? [
+                    _text(userObj['nombre']),
+                    _text(userObj['apellido']),
+                  ].where((p) => p.isNotEmpty).join(' ')
+                  : (userNamesById[uid] ?? '');
+          final entityDetail =
+              '${_humanizeEntityName(_text(row['entidad']))} #${_text(row['entidadId'])}';
+          return AuditEntry(
             title: _humanizeAuditAction(_text(row['accion'])),
             detail:
-                '${_humanizeEntityName(_text(row['entidad']))} #${_text(row['entidadId'])}',
+                userName.isNotEmpty
+                    ? '$entityDetail · Por $userName'
+                    : entityDetail,
             ip: _text(row['direccionIp']),
             date: _date(row['createdAt']),
-            before: row['valoresAnteriores']?.toString(),
-            after: row['valoresNuevos']?.toString(),
-          ),
-        ),
+            before: _formatAuditSnapshot(row['valoresAnteriores']),
+            after: _formatAuditSnapshot(row['valoresNuevos']),
+          );
+        }),
       );
   }
 
@@ -1359,4 +1422,56 @@ String _humanizeCode(String raw) {
   if (cleaned.isEmpty) return 'Alerta';
   final lower = cleaned.toLowerCase();
   return '${lower[0].toUpperCase()}${lower.substring(1)}';
+}
+
+String? _formatAuditSnapshot(Object? raw) {
+  if (raw == null) return null;
+  if (raw is Map) {
+    if (raw.isEmpty) return null;
+    final lines = <String>[];
+    for (final entry in raw.entries) {
+      final key = '${entry.key}'.trim();
+      final val = entry.value;
+      if (val == null || '$val'.trim().isEmpty) continue;
+      final label = switch (key) {
+        'id' => 'ID',
+        'nombre' => 'Nombre',
+        'estado' => 'Estado',
+        'superficie' || 'superficieSembrada' => 'Superficie (ha)',
+        'superficieTotal' => 'Superficie total (ha)',
+        'metaProduccionKg' => 'Meta (kg)',
+        'fecha' => 'Fecha',
+        'fechaInicio' => 'Inicio',
+        'fechaFin' => 'Fin',
+        'fechaLimitePago' => 'Vencimiento',
+        'total' => 'Total (\$)',
+        'monto' => 'Monto (\$)',
+        'cantidad' => 'Cantidad',
+        'costoUnitario' => 'Costo unitario (\$)',
+        'precioUnitario' => 'Precio unitario (\$)',
+        'impuesto' => 'Impuesto (\$)',
+        'descuento' => 'Descuento (\$)',
+        'calidad' => 'Calidad',
+        'etapa' => 'Etapa',
+        'numeroFactura' => 'Factura',
+        'numeroComprobante' => 'Comprobante',
+        'metodo' => 'Método',
+        'referencia' => 'Referencia',
+        'activo' => 'Activo',
+        'accion' => 'Acción',
+        'cerradoEn' => 'Cerrado en',
+        _ => _humanizeCode(key),
+      };
+      final formattedValue =
+          val is bool
+              ? (val ? 'Sí' : 'No')
+              : val is List
+              ? '${val.length} elementos'
+              : '$val';
+      lines.add('$label: $formattedValue');
+    }
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+  final text = raw.toString().trim();
+  return text.isEmpty ? null : text;
 }

@@ -32,6 +32,21 @@ void _clearZeroOnTap(TextEditingController controller) {
   if (parseDecimal(controller.text) == 0) controller.clear();
 }
 
+class _ExtraSaleLineDraft {
+  _ExtraSaleLineDraft();
+
+  final TextEditingController quantityController = TextEditingController();
+  final TextEditingController priceController = TextEditingController();
+  String origin = 'Sin origen específico';
+  String unit = 'kg';
+  String quality = 'Primera';
+
+  void dispose() {
+    quantityController.dispose();
+    priceController.dispose();
+  }
+}
+
 class _DataFormScreenState extends State<DataFormScreen> {
   final formKey = GlobalKey<FormState>();
   final quantityController = TextEditingController();
@@ -71,6 +86,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
   String paymentMethod = 'Efectivo';
   String closeReason = 'Fin de temporada';
   bool startCycleImmediately = true;
+  final List<_ExtraSaleLineDraft> _extraSaleLines = [];
   final BackendRepository _filesRepository = BackendRepository();
   String? attachmentName;
   Uint8List? attachmentBytes;
@@ -112,6 +128,9 @@ class _DataFormScreenState extends State<DataFormScreen> {
     detailController.dispose();
     referenceController.dispose();
     invoiceController.dispose();
+    for (final line in _extraSaleLines) {
+      line.dispose();
+    }
     super.dispose();
   }
 
@@ -124,26 +143,22 @@ class _DataFormScreenState extends State<DataFormScreen> {
         _number(taxController);
   }
 
-  double get convertedKg {
-    final amount = _number(quantityController);
-    return switch (unit) {
-      'ton' => amount * 1000,
-      'caja' => amount * 20,
-      'costal' => amount * 50,
-      'g' => amount * 0.001,
-      _ => amount,
-    };
-  }
+  double _unitFactor(String unitKey) => switch (unitKey) {
+    'ton' => 1000,
+    'caja' => 20,
+    'costal' => 50,
+    'g' => 0.001,
+    _ => 1,
+  };
+
+  double get convertedKg => _number(quantityController) * _unitFactor(unit);
 
   double get saleConvertedKg {
-    final amount = _number(quantityController);
-    return switch (saleUnit) {
-      'ton' => amount * 1000,
-      'caja' => amount * 20,
-      'costal' => amount * 50,
-      'g' => amount * 0.001,
-      _ => amount,
-    };
+    var totalKg = _number(quantityController) * _unitFactor(saleUnit);
+    for (final line in _extraSaleLines) {
+      totalKg += _number(line.quantityController) * _unitFactor(line.unit);
+    }
+    return totalKg;
   }
 
   String _weightUnitSuffix(String unitKey) => switch (unitKey) {
@@ -152,8 +167,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
     _ => unitKey,
   };
 
-  double get saleSubtotal =>
-      _number(quantityController) * _number(priceController);
+  double get saleSubtotal {
+    var sum = _number(quantityController) * _number(priceController);
+    for (final line in _extraSaleLines) {
+      sum += _number(line.quantityController) * _number(line.priceController);
+    }
+    return sum;
+  }
 
   double get saleTotal =>
       saleSubtotal - _number(discountController) + _number(saleTaxController);
@@ -468,9 +488,15 @@ class _DataFormScreenState extends State<DataFormScreen> {
     if (widget.type == 'sale') {
       if (cycleId == null) return false;
       final cycle = store.cycle(cycleId!);
+      final extrasValid = _extraSaleLines.every(
+        (line) =>
+            _number(line.quantityController) > 0 &&
+            _number(line.priceController) > 0,
+      );
       return _number(quantityController) > 0 &&
-          saleConvertedKg <= store.availableKg(cycle) &&
           _number(priceController) > 0 &&
+          extrasValid &&
+          saleConvertedKg <= store.availableKg(cycle) &&
           _number(discountController) >= 0 &&
           _number(discountController) <= saleSubtotal &&
           _number(saleTaxController) >= 0 &&
@@ -540,6 +566,15 @@ class _DataFormScreenState extends State<DataFormScreen> {
         }
         if (_number(priceController) <= 0) {
           return 'El precio debe ser mayor que cero.';
+        }
+        for (var i = 0; i < _extraSaleLines.length; i++) {
+          final extra = _extraSaleLines[i];
+          if (_number(extra.quantityController) <= 0) {
+            return 'La cantidad del renglón ${i + 2} debe ser mayor que cero.';
+          }
+          if (_number(extra.priceController) <= 0) {
+            return 'El precio del renglón ${i + 2} debe ser mayor que cero.';
+          }
         }
         if (_number(discountController) < 0 ||
             _number(discountController) > saleSubtotal) {
@@ -1522,9 +1557,11 @@ class _DataFormScreenState extends State<DataFormScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  const Expanded(child: Text('Total')),
+                  const Expanded(child: Text('Subtotal renglón 1')),
                   Text(
-                    moneyExact.format(saleTotal),
+                    moneyExact.format(
+                      _number(quantityController) * _number(priceController),
+                    ),
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ],
@@ -1533,7 +1570,250 @@ class _DataFormScreenState extends State<DataFormScreen> {
           ),
         ),
       ),
-      const SizedBox(height: 12),
+      for (var i = 0; i < _extraSaleLines.length; i++) ...[
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'RENGLÓN ${i + 2}',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  final removed = _extraSaleLines.removeAt(i);
+                  removed.dispose();
+                });
+              },
+              icon: const Icon(
+                Icons.remove_circle_outline_rounded,
+                size: 18,
+                color: AppColors.red,
+              ),
+              label: const Text(
+                'Quitar renglón',
+                style: TextStyle(color: AppColors.red),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Builder(
+          builder: (context) {
+            final line = _extraSaleLines[i];
+            if (line.origin != 'Sin origen específico' &&
+                harvestRecords.every((record) => record.id != line.origin)) {
+              line.origin = 'Sin origen específico';
+            }
+            final lineSubtotal =
+                _number(line.quantityController) *
+                _number(line.priceController);
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: line.origin,
+                      decoration: const InputDecoration(
+                        labelText: 'Cosecha de origen',
+                      ),
+                      items: [
+                        const DropdownMenuItem(
+                          value: 'Sin origen específico',
+                          child: Text('Sin origen específico'),
+                        ),
+                        for (final record in harvestRecords)
+                          DropdownMenuItem(
+                            value: record.id,
+                            child: Text(record.title),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => line.origin = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: line.unit,
+                      decoration: const InputDecoration(labelText: 'Unidad'),
+                      items: const [
+                        DropdownMenuItem(value: 'kg', child: Text('kg')),
+                        DropdownMenuItem(
+                          value: 'ton',
+                          child: Text('ton (1,000 kg)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'caja',
+                          child: Text('caja 20 kg'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'costal',
+                          child: Text('costal 50 kg'),
+                        ),
+                        DropdownMenuItem(value: 'g', child: Text('g')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => line.unit = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: line.quality,
+                      decoration: const InputDecoration(labelText: 'Calidad'),
+                      items: const [
+                        DropdownMenuItem(value: 'Extra', child: Text('Extra')),
+                        DropdownMenuItem(
+                          value: 'Primera',
+                          child: Text('Primera'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Segunda',
+                          child: Text('Segunda'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Tercera',
+                          child: Text('Tercera'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Industria',
+                          child: Text('Industrial'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => line.quality = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _fieldPair(
+                      TextFormField(
+                        controller: line.quantityController,
+                        onChanged: (_) => setState(() {}),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                        ],
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        validator: (value) {
+                          final error = _positiveNumberError(
+                            value,
+                            'La cantidad',
+                          );
+                          if (error != null) return error;
+                          if (exceeded) return 'Supera el producto disponible.';
+                          return null;
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Cantidad',
+                          suffixText: _weightUnitSuffix(line.unit),
+                        ),
+                      ),
+                      TextFormField(
+                        controller: line.priceController,
+                        onChanged: (_) => setState(() {}),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        validator:
+                            (value) => _positiveNumberError(value, 'El precio'),
+                        decoration: InputDecoration(
+                          labelText: 'Precio / ${_weightUnitSuffix(line.unit)}',
+                          prefixText: '\$ ',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(child: Text('Subtotal renglón ${i + 2}')),
+                        Text(
+                          moneyExact.format(lineSubtotal),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+      if (_extraSaleLines.length < 9) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed:
+              () => setState(() => _extraSaleLines.add(_ExtraSaleLineDraft())),
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Agregar otro renglón de venta'),
+        ),
+      ],
+      const SizedBox(height: 16),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Subtotal'),
+                  Text(moneyExact.format(saleSubtotal)),
+                ],
+              ),
+              if (_number(discountController) > 0) ...[
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Descuento'),
+                    Text('- ${moneyExact.format(_number(discountController))}'),
+                  ],
+                ),
+              ],
+              if (_number(saleTaxController) > 0) ...[
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Impuesto'),
+                    Text('+ ${moneyExact.format(_number(saleTaxController))}'),
+                  ],
+                ),
+              ],
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Total facturado (${quantity.format(saleConvertedKg)} kg)',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    moneyExact.format(saleTotal),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: AppColors.darkGreen,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
       const SizedBox(height: 20),
       const InfoBanner(
         title: 'Estado de cobro automático',
@@ -2084,6 +2364,17 @@ class _DataFormScreenState extends State<DataFormScreen> {
                   if (saleOrigin != 'Sin origen específico')
                     'cosechaId': _numericId(saleOrigin, 'cosecha'),
                 },
+                for (final extra in _extraSaleLines)
+                  {
+                    'cantidad': _number(extra.quantityController).toString(),
+                    'unidadId': _unitId(store, extra.unit),
+                    'precioUnitario': _number(
+                      extra.priceController,
+                    ).toStringAsFixed(2),
+                    'calidad': _qualityCode(extra.quality),
+                    if (extra.origin != 'Sin origen específico')
+                      'cosechaId': _numericId(extra.origin, 'cosecha'),
+                  },
               ],
             },
           );

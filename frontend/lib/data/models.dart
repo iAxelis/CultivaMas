@@ -76,6 +76,28 @@ class FarmCycle {
   double get pricePerKg => harvestedKg == 0 ? 0 : income / harvestedKg;
 }
 
+class SaleLineItem {
+  const SaleLineItem({
+    required this.quantity,
+    required this.unitId,
+    required this.unitLabel,
+    required this.unitPrice,
+    required this.quality,
+    required this.equivalentKg,
+    this.harvestId,
+  });
+
+  final double quantity;
+  final String unitId;
+  final String unitLabel;
+  final double unitPrice;
+  final String quality;
+  final double equivalentKg;
+  final String? harvestId;
+
+  double get subtotal => quantity * unitPrice;
+}
+
 class Sale {
   Sale({
     required this.id,
@@ -86,6 +108,12 @@ class Sale {
     required this.paid,
     required this.dueDate,
     this.cancelled = false,
+    this.date,
+    this.invoiceNumber = '',
+    this.discount = 0,
+    this.tax = 0,
+    this.notes = '',
+    this.lines = const [],
   });
 
   final String id;
@@ -96,6 +124,14 @@ class Sale {
   double paid;
   final DateTime dueDate;
   bool cancelled;
+  final DateTime? date;
+  final String invoiceNumber;
+  final double discount;
+  final double tax;
+  final String notes;
+  final List<SaleLineItem> lines;
+
+  double get subtotal => (total + discount - tax).clamp(0, double.infinity);
 
   PaymentStatus get status {
     if (paid >= total) return PaymentStatus.pagada;
@@ -142,6 +178,7 @@ class Parcel {
     required this.area,
     required this.soil,
     this.coordinates = '',
+    this.status = 'DISPONIBLE',
   });
 
   final String id;
@@ -149,6 +186,7 @@ class Parcel {
   final double area;
   final String soil;
   final String coordinates;
+  final String status;
 }
 
 class FarmProperty {

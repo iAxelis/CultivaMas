@@ -53,6 +53,55 @@ String resolveCycleLabel(AppStore store, String? cycleId) {
   return 'Ciclo #$cycleId';
 }
 
+String humanizeHarvestQuality(String? raw) => switch (raw?.toUpperCase()) {
+  'EXTRA' => 'Extra (calidad exportación)',
+  'PRIMERA' => 'Primera calidad',
+  'SEGUNDA' => 'Segunda calidad',
+  'TERCERA' => 'Tercera calidad',
+  'INDUSTRIAL' => 'Uso industrial',
+  _ => (raw == null || raw.isEmpty) ? 'Sin especificar' : raw,
+};
+
+String humanizeLossStage(String? raw) => switch (raw?.toUpperCase()) {
+  'CAMPO' => 'En campo (no resta inventario cosechado)',
+  'POSCOSECHA' => 'Poscosecha (resta inventario cosechado)',
+  'TRANSPORTE' => 'En transporte (resta inventario cosechado)',
+  'ALMACEN' => 'En almacén (resta inventario cosechado)',
+  _ => (raw == null || raw.isEmpty) ? 'Sin especificar' : raw,
+};
+
+String resolveLossReasonName(
+  AppStore store,
+  Object? rawReasonId, [
+  Object? rawReasonName,
+]) {
+  final direct = rawReasonName?.toString().trim() ?? '';
+  if (direct.isNotEmpty) return direct;
+  final id = rawReasonId?.toString();
+  if (id == null || id.isEmpty) return 'Motivo no especificado';
+  for (final item in store.catalogs['lossReasons'] ?? const []) {
+    if (item['id']?.toString() == id) {
+      return '${item['nombre'] ?? 'Motivo #$id'}';
+    }
+  }
+  return 'Motivo #$id';
+}
+
+String resolveResponsibleName(
+  AppStore store,
+  Object? rawUserId, [
+  Object? rawUserName,
+]) {
+  final direct = rawUserName?.toString().trim() ?? '';
+  if (direct.isNotEmpty) return direct;
+  final id = rawUserId?.toString();
+  if (id == null || id.isEmpty) return 'Sin responsable asignado';
+  for (final user in store.users) {
+    if (user.id == id) return user.name;
+  }
+  return 'Usuario #$id';
+}
+
 Future<void> showRecordDetailSheet(
   BuildContext context,
   AppStore store,
@@ -117,8 +166,19 @@ Future<void> showRecordDetailSheet(
       details.add(('Importe', 'Restringido para tu rol'));
     }
   } else if (record.kind == 'Actividad') {
+    details.add(('Tipo de actividad', record.title));
+    details.add((
+      'Responsable',
+      resolveResponsibleName(
+        store,
+        source['responsableId'],
+        source['responsableNombre'],
+      ),
+    ));
     if (record.value != null && record.value! > 0) {
       details.add(('Horas trabajadas', '${quantity.format(record.value)} h'));
+    } else {
+      details.add(('Horas trabajadas', 'No especificadas'));
     }
   } else if (record.kind == 'Cosecha') {
     final unitLabel = resolveUnitLabel(store, source['unidadId']);
@@ -128,11 +188,23 @@ Future<void> showRecordDetailSheet(
         '${quantity.format(record.value)} $unitLabel',
       ));
     }
+    final eqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
+    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kg') {
+      details.add(('Equivalente en kg', '${quantity.format(eqKg)} kg'));
+    }
     final quality = source['calidad']?.toString() ?? '';
     if (quality.isNotEmpty) {
-      details.add(('Calidad', quality));
+      details.add(('Calidad', humanizeHarvestQuality(quality)));
     }
   } else if (record.kind == 'Merma') {
+    details.add((
+      'Causa / motivo',
+      resolveLossReasonName(
+        store,
+        source['motivoId'],
+        source['motivoNombre'],
+      ),
+    ));
     final unitLabel = resolveUnitLabel(store, source['unidadId']);
     if (record.value != null) {
       details.add((
@@ -140,9 +212,25 @@ Future<void> showRecordDetailSheet(
         '${quantity.format(record.value)} $unitLabel',
       ));
     }
+    final eqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
+    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kg') {
+      details.add(('Equivalente en kg', '${quantity.format(eqKg)} kg'));
+    }
     final stage = source['etapa']?.toString() ?? '';
     if (stage.isNotEmpty) {
-      details.add(('Etapa', stage));
+      details.add(('Etapa', humanizeLossStage(stage)));
+    }
+    final linkedHarvestId = source['cosechaId']?.toString();
+    if (linkedHarvestId != null && linkedHarvestId.isNotEmpty) {
+      final linked = store.records.where(
+        (r) => r.kind == 'Cosecha' && r.id == linkedHarvestId,
+      );
+      details.add((
+        'Cosecha vinculada',
+        linked.isNotEmpty
+            ? '${linked.first.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(linked.first.date)})'
+            : 'Cosecha #$linkedHarvestId',
+      ));
     }
   }
 
@@ -310,6 +398,16 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
   late final TextEditingController _taxController;
   late final TextEditingController _receiptController;
   late DateTime _date;
+  int? _activityTypeId;
+  int? _responsibleId;
+  int? _categoryId;
+  int? _supplierId;
+  int? _linkedActivityId;
+  int? _unitId;
+  String? _quality;
+  int? _lossReasonId;
+  String? _lossStage;
+  int? _linkedHarvestId;
   bool _isSaving = false;
 
   Map<String, dynamic> get _source => widget.record.sourceData;
@@ -348,6 +446,18 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
       text: _valueText(_source['numeroComprobante']),
     );
     _date = widget.record.date;
+    _activityTypeId = int.tryParse('${_source['tipoActividadId'] ?? ''}');
+    _responsibleId = int.tryParse('${_source['responsableId'] ?? ''}');
+    _categoryId = int.tryParse('${_source['categoriaId'] ?? ''}');
+    _supplierId = int.tryParse('${_source['proveedorId'] ?? ''}');
+    _linkedActivityId = int.tryParse('${_source['actividadId'] ?? ''}');
+    _unitId = int.tryParse('${_source['unidadId'] ?? ''}');
+    final rawQuality = _source['calidad']?.toString().trim() ?? '';
+    _quality = rawQuality.isEmpty ? null : rawQuality;
+    _lossReasonId = int.tryParse('${_source['motivoId'] ?? ''}');
+    final rawStage = _source['etapa']?.toString().trim() ?? '';
+    _lossStage = rawStage.isEmpty ? null : rawStage;
+    _linkedHarvestId = int.tryParse('${_source['cosechaId'] ?? ''}');
   }
 
   @override
@@ -404,6 +514,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
                   'Fecha: ${DateFormat('dd/MM/yyyy', 'es_MX').format(_date)}',
                 ),
               ),
+              ..._classificationFields(),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _descriptionController,
@@ -499,6 +610,361 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
         ),
       ),
     );
+  }
+
+  List<Widget> _classificationFields() {
+    if (_isActivity) {
+      final types = <DropdownMenuItem<int>>[];
+      final seenTypeIds = <int>{};
+      for (final item in widget.store.catalogs['activityTypes'] ?? const []) {
+        final id = int.tryParse('${item['id'] ?? ''}');
+        if (id != null && seenTypeIds.add(id)) {
+          types.add(
+            DropdownMenuItem<int>(
+              value: id,
+              child: Text('${item['nombre'] ?? 'Tipo #$id'}'),
+            ),
+          );
+        }
+      }
+      final users = <DropdownMenuItem<int?>>[
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('Sin responsable asignado'),
+        ),
+      ];
+      final seenUserIds = <int>{};
+      for (final user in widget.store.users) {
+        final id = int.tryParse(user.id ?? '');
+        if (id != null && seenUserIds.add(id)) {
+          users.add(
+            DropdownMenuItem<int?>(
+              value: id,
+              child: Text(user.name),
+            ),
+          );
+        }
+      }
+      return [
+        if (types.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: seenTypeIds.contains(_activityTypeId)
+                ? _activityTypeId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Tipo de actividad',
+            ),
+            items: types,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _activityTypeId = value),
+          ),
+        ],
+        if (users.length > 1) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int?>(
+            initialValue: seenUserIds.contains(_responsibleId)
+                ? _responsibleId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Responsable (opcional)',
+            ),
+            items: users,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _responsibleId = value),
+          ),
+        ],
+      ];
+    }
+
+    if (_isExpense) {
+      final categories = <DropdownMenuItem<int>>[];
+      final seenCategoryIds = <int>{};
+      for (final cat in widget.store.catalogs['expenseCategories'] ?? const []) {
+        final id = int.tryParse('${cat['id'] ?? ''}');
+        final name = '${cat['nombre'] ?? 'Categoría'}';
+        if (id != null && seenCategoryIds.add(id)) {
+          categories.add(
+            DropdownMenuItem<int>(value: id, child: Text(name)),
+          );
+        }
+        final children = cat['subcategorias'];
+        if (children is List) {
+          for (final sub in children.whereType<Map>()) {
+            final subId = int.tryParse('${sub['id'] ?? ''}');
+            if (subId != null && seenCategoryIds.add(subId)) {
+              categories.add(
+                DropdownMenuItem<int>(
+                  value: subId,
+                  child: Text('$name · ${sub['nombre'] ?? 'Subcategoría'}'),
+                ),
+              );
+            }
+          }
+        }
+      }
+      final suppliers = <DropdownMenuItem<int?>>[
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('Sin proveedor asignado'),
+        ),
+      ];
+      final seenSupplierIds = <int>{};
+      for (final supplier in widget.store.suppliers) {
+        final id = int.tryParse(supplier.id);
+        if (id != null && seenSupplierIds.add(id)) {
+          suppliers.add(
+            DropdownMenuItem<int?>(
+              value: id,
+              child: Text(supplier.name),
+            ),
+          );
+        }
+      }
+      final activities = <DropdownMenuItem<int?>>[
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('Sin actividad vinculada'),
+        ),
+      ];
+      final seenActivityIds = <int>{};
+      for (final rec in widget.store.records) {
+        if (rec.kind == 'Actividad' &&
+            (widget.record.cycleId == null ||
+                rec.cycleId == widget.record.cycleId)) {
+          final id = int.tryParse(rec.id ?? '');
+          if (id != null && seenActivityIds.add(id)) {
+            activities.add(
+              DropdownMenuItem<int?>(
+                value: id,
+                child: Text(
+                  '${rec.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(rec.date)})',
+                ),
+              ),
+            );
+          }
+        }
+      }
+      return [
+        if (categories.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: seenCategoryIds.contains(_categoryId)
+                ? _categoryId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Categoría de gasto',
+            ),
+            items: categories,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _categoryId = value),
+          ),
+        ],
+        const SizedBox(height: 12),
+        DropdownButtonFormField<int?>(
+          initialValue: seenSupplierIds.contains(_supplierId)
+              ? _supplierId
+              : null,
+          decoration: const InputDecoration(
+            labelText: 'Proveedor (opcional)',
+          ),
+          items: suppliers,
+          onChanged: _isSaving
+              ? null
+              : (value) => setState(() => _supplierId = value),
+        ),
+        if (activities.length > 1) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int?>(
+            initialValue: seenActivityIds.contains(_linkedActivityId)
+                ? _linkedActivityId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Actividad vinculada (opcional)',
+            ),
+            items: activities,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _linkedActivityId = value),
+          ),
+        ],
+      ];
+    }
+
+    final weightUnits = <DropdownMenuItem<int>>[];
+    final seenUnitIds = <int>{};
+    for (final unit in widget.store.catalogs['units'] ?? const []) {
+      final tipo = '${unit['tipo'] ?? ''}'.toUpperCase();
+      if (tipo.isEmpty || tipo == 'PESO') {
+        final id = int.tryParse('${unit['id'] ?? ''}');
+        if (id != null && seenUnitIds.add(id)) {
+          final code = '${unit['codigo'] ?? ''}';
+          final name = '${unit['nombre'] ?? code}';
+          weightUnits.add(
+            DropdownMenuItem<int>(
+              value: id,
+              child: Text(code.isEmpty ? name : '$name ($code)'),
+            ),
+          );
+        }
+      }
+    }
+
+    if (widget.record.kind == 'Cosecha') {
+      const qualities = [
+        ('EXTRA', 'Extra (calidad exportación)'),
+        ('PRIMERA', 'Primera calidad'),
+        ('SEGUNDA', 'Segunda calidad'),
+        ('TERCERA', 'Tercera calidad'),
+        ('INDUSTRIAL', 'Uso industrial'),
+      ];
+      return [
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          initialValue: qualities.any((q) => q.$1 == _quality)
+              ? _quality
+              : 'PRIMERA',
+          decoration: const InputDecoration(
+            labelText: 'Calidad de la cosecha',
+          ),
+          items: [
+            for (final q in qualities)
+              DropdownMenuItem<String>(value: q.$1, child: Text(q.$2)),
+          ],
+          onChanged: _isSaving
+              ? null
+              : (value) => setState(() => _quality = value),
+        ),
+        if (weightUnits.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: seenUnitIds.contains(_unitId) ? _unitId : null,
+            decoration: const InputDecoration(
+              labelText: 'Unidad de peso',
+            ),
+            items: weightUnits,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _unitId = value),
+          ),
+        ],
+      ];
+    }
+
+    if (widget.record.kind == 'Merma') {
+      final reasons = <DropdownMenuItem<int>>[];
+      final seenReasonIds = <int>{};
+      for (final item in widget.store.catalogs['lossReasons'] ?? const []) {
+        final id = int.tryParse('${item['id'] ?? ''}');
+        if (id != null && seenReasonIds.add(id)) {
+          reasons.add(
+            DropdownMenuItem<int>(
+              value: id,
+              child: Text('${item['nombre'] ?? 'Motivo #$id'}'),
+            ),
+          );
+        }
+      }
+      const stages = [
+        ('CAMPO', 'En campo (no resta inventario cosechado)'),
+        ('POSCOSECHA', 'Poscosecha (resta inventario cosechado)'),
+        ('TRANSPORTE', 'En transporte (resta inventario cosechado)'),
+        ('ALMACEN', 'En almacén (resta inventario cosechado)'),
+      ];
+      final harvests = <DropdownMenuItem<int?>>[
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('Sin cosecha específica vinculada'),
+        ),
+      ];
+      final seenHarvestIds = <int>{};
+      for (final rec in widget.store.records) {
+        if (rec.kind == 'Cosecha' &&
+            (widget.record.cycleId == null ||
+                rec.cycleId == widget.record.cycleId)) {
+          final id = int.tryParse(rec.id ?? '');
+          if (id != null && seenHarvestIds.add(id)) {
+            harvests.add(
+              DropdownMenuItem<int?>(
+                value: id,
+                child: Text(
+                  '${rec.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(rec.date)})',
+                ),
+              ),
+            );
+          }
+        }
+      }
+      return [
+        if (reasons.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: seenReasonIds.contains(_lossReasonId)
+                ? _lossReasonId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Causa o motivo de la merma',
+            ),
+            items: reasons,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _lossReasonId = value),
+          ),
+        ],
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          initialValue: stages.any((s) => s.$1 == _lossStage)
+              ? _lossStage
+              : 'CAMPO',
+          decoration: const InputDecoration(
+            labelText: 'Etapa donde ocurrió la pérdida',
+          ),
+          items: [
+            for (final s in stages)
+              DropdownMenuItem<String>(value: s.$1, child: Text(s.$2)),
+          ],
+          onChanged: _isSaving
+              ? null
+              : (value) => setState(() {
+                  _lossStage = value;
+                  if (value == 'CAMPO') _linkedHarvestId = null;
+                }),
+        ),
+        if (_lossStage != 'CAMPO' && harvests.length > 1) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int?>(
+            initialValue: seenHarvestIds.contains(_linkedHarvestId)
+                ? _linkedHarvestId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Cosecha de origen vinculada (opcional)',
+            ),
+            items: harvests,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _linkedHarvestId = value),
+          ),
+        ],
+        if (weightUnits.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: seenUnitIds.contains(_unitId) ? _unitId : null,
+            decoration: const InputDecoration(
+              labelText: 'Unidad de peso',
+            ),
+            items: weightUnits,
+            onChanged: _isSaving
+                ? null
+                : (value) => setState(() => _unitId = value),
+          ),
+        ],
+      ];
+    }
+
+    return const [];
   }
 
   List<Widget> _amountFields() {
@@ -602,7 +1068,8 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
       (_number(_quantityController) * _number(_unitCostController) +
           _number(_taxController));
 
-  String get _unitLabel => resolveUnitLabel(widget.store, _source['unidadId']);
+  String get _unitLabel =>
+      resolveUnitLabel(widget.store, _unitId ?? _source['unidadId']);
 
   Future<void> _selectDate() async {
     final value = await showDatePicker(
@@ -638,12 +1105,17 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
     };
     final description = _descriptionController.text.trim();
     if (_isActivity) {
+      if (_activityTypeId != null) body['tipoActividadId'] = _activityTypeId;
+      body['responsableId'] = _responsibleId;
       body['descripcion'] = description.isEmpty ? null : description;
       body['horasTrabajadas'] =
           _amountController.text.trim().isEmpty
               ? null
               : _number(_amountController);
     } else if (_isExpense) {
+      if (_categoryId != null) body['categoriaId'] = _categoryId;
+      body['proveedorId'] = _supplierId;
+      body['actividadId'] = _linkedActivityId;
       body['descripcion'] = description.isEmpty ? null : description;
       final receipt = _receiptController.text.trim();
       body['numeroComprobante'] = receipt.isEmpty ? null : receipt;
@@ -666,10 +1138,20 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
           ..['total'] = total.toStringAsFixed(2);
       }
     } else if (widget.record.kind == 'Cosecha') {
+      if (_quality != null && _quality!.isNotEmpty) {
+        body['calidad'] = _quality;
+      }
+      if (_unitId != null) body['unidadId'] = _unitId;
       body
         ..['observaciones'] = description.isEmpty ? null : description
         ..['cantidad'] = _number(_amountController).toString();
     } else if (widget.record.kind == 'Merma') {
+      if (_lossReasonId != null) body['motivoId'] = _lossReasonId;
+      if (_lossStage != null && _lossStage!.isNotEmpty) {
+        body['etapa'] = _lossStage;
+      }
+      if (_unitId != null) body['unidadId'] = _unitId;
+      body['cosechaId'] = _lossStage == 'CAMPO' ? null : _linkedHarvestId;
       body
         ..['observaciones'] = description.isEmpty ? null : description
         ..['cantidad'] = _number(_amountController).toString();

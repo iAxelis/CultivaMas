@@ -35,6 +35,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
   String clientType = 'OTRO';
   String? selectedPropertyId;
   String selectedSoilType = '';
+  String parcelStatus = 'DISPONIBLE';
   bool active = true;
   bool showPassword = false;
   bool isSaving = false;
@@ -79,6 +80,8 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
               area.text = parcel.area.toString();
               selectedPropertyId = item.id;
               selectedSoilType = parcel.soil;
+              parcelStatus =
+                  parcel.status.trim().isEmpty ? 'DISPONIBLE' : parcel.status;
               coordinates.text =
                   parcel.coordinates.trim() == ',' ? '' : parcel.coordinates;
             }
@@ -510,6 +513,51 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             ),
           ),
         ),
+        if (_isEditing) ...[
+          const SizedBox(height: 20),
+          FieldBlock(
+            label: 'Estado operativo',
+            help:
+                parcelStatus == 'EN_USO'
+                    ? 'La parcela tiene un ciclo activo; cambiará al finalizar el ciclo.'
+                    : 'Indica si la parcela está disponible, en descanso o inactiva.',
+            child: DropdownButtonFormField<String>(
+              initialValue:
+                  const [
+                        'DISPONIBLE',
+                        'EN_USO',
+                        'DESCANSO',
+                        'INACTIVA',
+                      ].contains(parcelStatus)
+                      ? parcelStatus
+                      : 'DISPONIBLE',
+              items: [
+                const DropdownMenuItem(
+                  value: 'DISPONIBLE',
+                  child: Text('Disponible para siembra'),
+                ),
+                if (parcelStatus == 'EN_USO')
+                  const DropdownMenuItem(
+                    value: 'EN_USO',
+                    child: Text('En uso (con ciclo activo)'),
+                  ),
+                const DropdownMenuItem(
+                  value: 'DESCANSO',
+                  child: Text('En descanso / barbecho'),
+                ),
+                const DropdownMenuItem(
+                  value: 'INACTIVA',
+                  child: Text('Inactiva'),
+                ),
+              ],
+              onChanged:
+                  parcelStatus == 'EN_USO'
+                      ? null
+                      : (value) =>
+                          setState(() => parcelStatus = value ?? 'DISPONIBLE'),
+            ),
+          ),
+        ],
       ];
     }
     if (widget.type == 'user') {
@@ -802,11 +850,20 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
       switch (widget.type) {
         case 'property':
           if (store.isAuthenticated) {
+            final locText = detail.text.trim();
+            final locParts =
+                locText
+                    .split(',')
+                    .map((p) => p.trim())
+                    .where((p) => p.isNotEmpty)
+                    .toList();
             final body = {
               'nombre': name.text.trim(),
               'superficieTotal': _areaValue!,
-              if (detail.text.trim().isNotEmpty)
-                'ubicacion': detail.text.trim(),
+              if (locText.isNotEmpty) 'ubicacion': locText,
+              if (locParts.isNotEmpty) 'municipio': locParts.first,
+              if (locParts.length > 1)
+                'entidadFederativa': locParts.skip(1).join(', '),
               ..._coordinatesPayload(),
             };
             if (_isEditing) {
@@ -845,6 +902,8 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
               'superficie': _areaValue!,
               if (soil != null)
                 'tipoSueloId': _numericId('${soil['id']}', 'tipo de suelo'),
+              if (_isEditing && parcelStatus != 'EN_USO')
+                'estado': parcelStatus,
               ..._coordinatesPayload(),
             };
             if (_isEditing) {
@@ -864,6 +923,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
                 area: _areaValue!,
                 soil: detail.text.trim(),
                 coordinates: coordinates.text.trim(),
+                status: parcelStatus,
               ),
             );
           }
