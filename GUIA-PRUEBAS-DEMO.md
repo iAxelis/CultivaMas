@@ -8,12 +8,12 @@ Documento de referencia con todos los accesos, datos precargados en la base de d
 
 - **Backend API en la nube (Railway, HTTPS fijo 24/7):**
   `https://backend-production-6794d9bc.up.railway.app/api/v1`
-- **APK compilado (Android Release, 56.05 MB):**
+- **APK compilado (Android Release, 56.54 MB):**
   `frontend/build/app/outputs/flutter-apk/app-release.apk`
 - **URL de API embebida en este APK:**
   `https://backend-production-6794d9bc.up.railway.app/api/v1`
 - **Cliente Web PWA en vivo (Cloudflare Pages, HTTPS fijo gratuito, ideal para iOS Safari y navegador):**
-  `https://cultiva-plus.pages.dev`
+  `https://cultiva-plus.pages.dev` (último deploy: `https://caf531b0.cultiva-plus.pages.dev`)
   *(En iPhone/iPad: abrir en **Safari** -> botón **Compartir** -> **Agregar a la pantalla de inicio** para usarla como app en pantalla completa).*
 
 > **Ya NO necesitás tener tu laptop encendida ni usar `trycloudflare.com` para probar el APK.** El backend y la base MySQL `8.4.13` corren directamente en Railway.
@@ -202,15 +202,18 @@ HeidiSQL es solo un visor SQL (no se sincroniza automáticamente con tu MySQL lo
    - Entrar como **Marta (`CONTADOR`)**: entrar a Ventas/Cobros, registrar un abono parcial a `FAC-V-1002` o `FAC-V-2002`, **anular** ese cobro de prueba (verifica que el fix de `cobros/:id/anular` funciona), y revisar cuentas por cobrar vencidas (`FAC-V-1003`).
    - Entrar como **Sofía (`sofia.admin@losnaranjos.mx`)**: confirmar aislamiento total de datos respecto a *Agrícola Valle Verde*.
 3. **Ciclos y Catálogos (como Carlos `ADMIN`):**
-   - Crear un ciclo nuevo en `Parcela 4 (Lote Oriente - Libre para Siembra)`.
-   - Reanudar el **Ciclo 4 (`SUSPENDIDO`)** de Maíz Blanco.
-   - Editar una parcela/predio verificando que respeta la superficie disponible del predio.
-   - Crear una categoría de gasto nueva o usar `Cajas Cartón 20 kg`.
-4. **Adjuntos (Cloudflare R2):**
+   - Crear un ciclo nuevo en `Parcela 4 (Lote Oriente - Libre para Siembra)`, probando cultivo/variedad, temporada, fecha estimada de cierre, descripción y la opción de iniciar al guardar o dejar como Planificado.
+   - Reanudar el **Ciclo 4 (`SUSPENDIDO`)** de Maíz Blanco, editar los datos del ciclo desde el menú superior y revisar pestañas *Resumen* / *Campo* / *Dinero* / *Historial*.
+   - Editar una parcela/predio verificando su estado operativo (`DISPONIBLE` / `DESCANSO` / `INACTIVA`) y la validación de superficie disponible del predio en servidor y app.
+   - Crear una categoría o subcategoría de gasto nueva (`categoriaPadreId`) o usar `Cajas Cartón 20 kg`.
+4. **Ventas Multi-Renglón y Registros Operativos:**
+   - Capturar una venta con 2 o más renglones (`+ Agregar otro renglón de venta`) combinando calidades/unidades (`kg`, `caja 20 kg`, `costal 50 kg`), descuento/impuesto y número de factura; luego verificar el desglose completo en `SaleDetailScreen`, el filtro **Vigentes / Canceladas / Todas** y que las ventas canceladas queden excluidas de **Cuentas por cobrar**.
+   - Abrir cualquier actividad, gasto, cosecha o merma en la bitácora y probar la ficha de detalle + edición completa (tipo de actividad, responsable, categoría, proveedor, actividad vinculada, calidad, motivo, etapa y cosecha vinculada).
+5. **Adjuntos (Cloudflare R2):**
    - Subir una foto o PDF en el Gasto `5` o en la Actividad `5` (o en una Venta/Cobro) y abrir el enlace de descarga desde el teléfono.
-5. **Reportes y Exportaciones (como Carlos o Marta):**
-   - Revisar **Comparativo de Parcela** en `Parcela 1` (Ciclo 1 vs Ciclo 2).
-   - Revisar **Costos por Categoría** y **Costos por Actividad** en Ciclo 2 (ver `$23,920` vinculados a Fertilización / Actividad 5).
+6. **Reportes, Comparativo y Exportaciones (como Carlos o Marta):**
+   - Revisar **Comparativo de ciclos** filtrando por parcela y eligiendo dos ciclos (por ejemplo Ciclo 1 vs Ciclo 2 en `Parcela 1`).
+   - Revisar en **Reportes** la opción `Todos los ciclos` y el desglose expandible (`Ver desglose`) con **Costos por categoría**, **Costos y horas por actividad** y **Desglose de mermas**.
    - Descargar reportes en **PDF / XLSX / CSV** desde la app y confirmar que se guardan en **Descargas** con confirmación en pantalla.
 
 ---
