@@ -30,6 +30,7 @@ interface MockRefreshTokenPrisma {
 interface MockPasswordResetTokenPrisma {
   count: jest.Mock<Promise<number>, [unknown?]>;
   create: jest.Mock<Promise<unknown>, [unknown?]>;
+  findFirst: jest.Mock<Promise<unknown>, [unknown?]>;
   findUnique: jest.Mock<Promise<unknown>, [unknown?]>;
   update: jest.Mock<Promise<unknown>, [unknown?]>;
   updateMany: jest.Mock<Promise<unknown>, [unknown?]>;
@@ -65,7 +66,7 @@ interface MockAuditService {
 }
 
 interface MockMailService {
-  enviarRecuperacionContrasena: jest.Mock<Promise<void>, [unknown?]>;
+  enviarCodigoRecuperacionContrasena: jest.Mock<Promise<void>, [unknown?]>;
   registrarEnvio: jest.Mock<void, [Promise<unknown>]>;
   esperarEnviosPendientes: jest.Mock<Promise<void>, []>;
 }
@@ -92,6 +93,7 @@ describe('AuthService', () => {
     passwordResetToken: {
       count: jest.fn<Promise<number>, [unknown?]>(),
       create: jest.fn<Promise<unknown>, [unknown?]>(),
+      findFirst: jest.fn<Promise<unknown>, [unknown?]>(),
       findUnique: jest.fn<Promise<unknown>, [unknown?]>(),
       update: jest.fn<Promise<unknown>, [unknown?]>(),
       updateMany: jest.fn<Promise<unknown>, [unknown?]>(),
@@ -138,7 +140,7 @@ describe('AuthService', () => {
   };
 
   const mockMailService: MockMailService = {
-    enviarRecuperacionContrasena: jest
+    enviarCodigoRecuperacionContrasena: jest
       .fn<Promise<void>, [unknown?]>()
       .mockResolvedValue(undefined),
     registrarEnvio: jest.fn<void, [Promise<unknown>]>((p: Promise<unknown>) => {
@@ -731,15 +733,16 @@ describe('AuthService', () => {
 
       expect(res.mensaje).toContain('Si el correo electrónico está registrado');
       expect(
-        mockMailService.enviarRecuperacionContrasena,
+        mockMailService.enviarCodigoRecuperacionContrasena,
       ).not.toHaveBeenCalled();
       expect(
         mockPrismaService.passwordResetToken.create,
       ).not.toHaveBeenCalled();
     });
 
-    it('debe generar token uniuso y enviar correo si el usuario existe y está activo', async () => {
+    it('debe generar código OTP de 6 dígitos y enviarlo por correo si el usuario existe y está activo', async () => {
       mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
+      mockPrismaService.passwordResetToken.count.mockResolvedValue(0);
       mockPrismaService.passwordResetToken.updateMany.mockResolvedValue({
         count: 0,
       });
@@ -756,30 +759,32 @@ describe('AuthService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             usuarioId: 1,
-            tokenHash: expect.any(String) as string,
+            tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/) as string,
             expiraEn: expect.any(Date) as Date,
+            intentosFallidos: 0,
+            verificadoEn: null,
             ipSolicitud: '201.100.50.2',
           }) as unknown,
         }),
       );
-      expect(mockMailService.enviarRecuperacionContrasena).toHaveBeenCalledWith(
+      expect(
+        mockMailService.enviarCodigoRecuperacionContrasena,
+      ).toHaveBeenCalledWith(
         'ramon@correo.com',
         'Ramón',
-        expect.stringContaining(
-          'http://localhost:8080/restablecer-contrasena#token=',
-        ),
-        expect.any(String) as string,
+        expect.stringMatching(/^\d{6}$/) as string,
+        15,
       );
     });
 
-    it('R1 Anti-enumeración: debe revocar el token y responder 200 OK idéntico si MailService falla (sin propagar 500/503)', async () => {
+    it('R1 Anti-enumeración: debe revocar el código y responder 200 OK idéntico si MailService falla (sin propagar 500/503)', async () => {
       mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
       mockPrismaService.passwordResetToken.count.mockResolvedValue(0);
       mockPrismaService.passwordResetToken.updateMany.mockResolvedValue({
         count: 0,
       });
       mockPrismaService.passwordResetToken.create.mockResolvedValue({ id: 88 });
-      mockMailService.enviarRecuperacionContrasena.mockRejectedValue(
+      mockMailService.enviarCodigoRecuperacionContrasena.mockRejectedValue(
         new Error('Brevo down'),
       );
 
@@ -799,7 +804,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('R1 Anti-enumeración: debe responder 200 OK idéntico sin generar token si ya tiene 3 tokens en los últimos 15 min', async () => {
+    it('R1 Anti-enumeración: debe responder 200 OK idéntico sin generar código si ya tiene 3 solicitudes en los últimos 15 min', async () => {
       mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
       mockPrismaService.passwordResetToken.count.mockResolvedValue(3);
 
@@ -813,7 +818,7 @@ describe('AuthService', () => {
         mockPrismaService.passwordResetToken.create,
       ).not.toHaveBeenCalled();
       expect(
-        mockMailService.enviarRecuperacionContrasena,
+        mockMailService.enviarCodigoRecuperacionContrasena,
       ).not.toHaveBeenCalled();
     });
 
@@ -858,7 +863,7 @@ describe('AuthService', () => {
       const promesaEnvioPendiente = new Promise<void>((resolve) => {
         resolverEnvio = resolve;
       });
-      mockMailService.enviarRecuperacionContrasena.mockReturnValue(
+      mockMailService.enviarCodigoRecuperacionContrasena.mockReturnValue(
         promesaEnvioPendiente,
       );
 
@@ -911,9 +916,12 @@ describe('AuthService', () => {
       }
     });
 
-    it('DT-17: reintenta ante P2034 / deadlock en la creaci?n del token y tiene ?xito en el segundo intento', async () => {
+    it('DT-17: reintenta ante P2034 / deadlock en la creación del código y tiene éxito en el segundo intento', async () => {
       mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
       mockPrismaService.passwordResetToken.count.mockResolvedValue(0);
+      mockMailService.enviarCodigoRecuperacionContrasena.mockResolvedValue(
+        undefined,
+      );
 
       let llamadasTx = 0;
       mockPrismaService.$transaction
@@ -942,18 +950,102 @@ describe('AuthService', () => {
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(res.mensaje).toMatch(/recibir/);
+      expect(res.mensaje).toMatch(/código de verificación/);
       expect(llamadasTx).toBe(2);
-      expect(mockMailService.enviarRecuperacionContrasena).toHaveBeenCalled();
+      expect(
+        mockMailService.enviarCodigoRecuperacionContrasena,
+      ).toHaveBeenCalled();
+    });
+  });
+
+  describe('verificarCodigoRecuperacion (OTP)', () => {
+    it('debe validar el código OTP de 6 dígitos en tiempo constante y devolver tokenCambio temporal', async () => {
+      const otpHash = sha256('1:otp:482910');
+      mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
+      mockPrismaService.passwordResetToken.findFirst.mockResolvedValue({
+        id: 21,
+        usuarioId: 1,
+        tokenHash: otpHash,
+        intentosFallidos: 0,
+        verificadoEn: null,
+        usadoEn: null,
+        revocadoEn: null,
+        expiraEn: new Date(Date.now() + 600_000),
+      });
+      mockPrismaService.passwordResetToken.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      const res = await service.verificarCodigoRecuperacion({
+        correo: 'RAMON@CORREO.COM ',
+        codigo: '482910',
+      });
+
+      expect(res.valido).toBe(true);
+      expect(res.tokenCambio).toMatch(/^[a-f0-9]{64}$/);
+      expect(
+        mockPrismaService.passwordResetToken.updateMany,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 21,
+            tokenHash: otpHash,
+            verificadoEn: null,
+          }) as unknown,
+          data: expect.objectContaining({
+            tokenHash: sha256(res.tokenCambio),
+            verificadoEn: expect.any(Date) as Date,
+            intentosFallidos: 0,
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('debe incrementar intentosFallidos ante código incorrecto y revocar en el 5.º intento', async () => {
+      mockPrismaService.usuario.findUnique.mockResolvedValue(mockUsuario);
+      mockPrismaService.passwordResetToken.findFirst.mockResolvedValue({
+        id: 22,
+        usuarioId: 1,
+        tokenHash: sha256('1:otp:111111'),
+        intentosFallidos: 4,
+        verificadoEn: null,
+        usadoEn: null,
+        revocadoEn: null,
+        expiraEn: new Date(Date.now() + 600_000),
+      });
+      mockPrismaService.passwordResetToken.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      await expect(
+        service.verificarCodigoRecuperacion({
+          correo: 'ramon@correo.com',
+          codigo: '999999',
+        }),
+      ).rejects.toThrow(
+        'El código de verificación es inválido, expiró o superó el límite de intentos.',
+      );
+
+      expect(
+        mockPrismaService.passwordResetToken.updateMany,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            intentosFallidos: { increment: 1 },
+            revocadoEn: expect.any(Date) as Date,
+          }) as unknown,
+        }),
+      );
     });
   });
 
   describe('restablecerContrasena (Hito 11E)', () => {
-    it('debe consumir el token de forma atómica, actualizar la contraseña y revocar refresh tokens (Trampa 2)', async () => {
+    it('debe consumir el token verificado de forma atómica, actualizar la contraseña y revocar refresh tokens (Trampa 2)', async () => {
       mockPasswordService.hash.mockResolvedValue('nuevo_hash_restablecido');
       mockPrismaService.passwordResetToken.findUnique.mockResolvedValue({
         id: 10,
-        tokenHash: 'token_valido_hex_123',
+        tokenHash: sha256('token_valido_hex_123'),
+        verificadoEn: new Date(),
         usadoEn: null,
         revocadoEn: null,
         expiraEn: new Date(Date.now() + 100000),
@@ -1000,13 +1092,20 @@ describe('AuthService', () => {
       );
     });
 
-    it('B2(a) Pre-chequeo barato: no debe invocar passwordService.hash si el token es inválido o no existe', async () => {
-      mockPrismaService.passwordResetToken.findUnique.mockResolvedValue(null);
+    it('B2(a) Pre-chequeo barato: no debe invocar passwordService.hash si el token es inválido, no existe o no verificó OTP', async () => {
+      mockPrismaService.passwordResetToken.findUnique.mockResolvedValue({
+        id: 11,
+        tokenHash: sha256('sin_verificar_otp'),
+        verificadoEn: null,
+        usadoEn: null,
+        revocadoEn: null,
+        expiraEn: new Date(Date.now() + 100000),
+      });
       mockPasswordService.hash.mockClear();
 
       await expect(
         service.restablecerContrasena({
-          token: 'token_inexistente',
+          token: 'sin_verificar_otp',
           nuevaContrasena: 'NuevaClave123!',
         }),
       ).rejects.toThrow(
@@ -1020,6 +1119,7 @@ describe('AuthService', () => {
       mockPrismaService.passwordResetToken.findUnique.mockResolvedValue({
         id: 10,
         tokenHash: 'hash123',
+        verificadoEn: new Date(),
         usadoEn: null,
         revocadoEn: null,
         expiraEn: new Date(Date.now() + 100000),
@@ -1043,6 +1143,7 @@ describe('AuthService', () => {
       mockPrismaService.passwordResetToken.findUnique.mockResolvedValue({
         id: 10,
         tokenHash: 'hash123',
+        verificadoEn: new Date(),
         usadoEn: null,
         revocadoEn: null,
         expiraEn: new Date(Date.now() + 100000),
@@ -1066,6 +1167,14 @@ describe('AuthService', () => {
     });
 
     it('debe rechazar con 400 TOKEN_RECUPERACION_INVALIDO si el token ya fue usado o expiró', async () => {
+      mockPrismaService.passwordResetToken.findUnique.mockResolvedValue({
+        id: 10,
+        tokenHash: 'hash123',
+        verificadoEn: new Date(),
+        usadoEn: null,
+        revocadoEn: null,
+        expiraEn: new Date(Date.now() + 100000),
+      });
       mockPrismaService.passwordResetToken.updateMany.mockResolvedValue({
         count: 0,
       });

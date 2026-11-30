@@ -323,7 +323,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
 
       expect(res.status).toBe(200);
       expect((res.body as { mensaje: string }).mensaje).toContain(
-        'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+        'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
       );
       expect(
         (await obtenerCorreosSincronizados(mailService, memoryTransport))
@@ -348,7 +348,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
 
         expect(res.status).toBe(200);
         expect((res.body as { mensaje: string }).mensaje).toContain(
-          'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+          'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
         );
         expect(
           (await obtenerCorreosSincronizados(mailService, memoryTransport))
@@ -362,7 +362,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       }
     });
 
-    it('flujo exitoso: genera token uniuso en BD y despacha correo con enlace de recuperación', async () => {
+    it('flujo exitoso: genera código OTP de 6 dígitos en BD y despacha correo sin enlaces de token', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
 
       const res = await request(server)
@@ -373,7 +373,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
 
       expect(res.status).toBe(200);
       expect((res.body as { mensaje: string }).mensaje).toContain(
-        'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+        'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
       );
 
       const enviados = await obtenerCorreosSincronizados(
@@ -384,8 +384,11 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(enviados[0].destinatario).toBe(
         seed.empresaA.usuarios.admin.correo,
       );
-      expect(enviados[0].asunto).toContain('Restablecimiento de Contraseña');
-      expect(enviados[0].contenidoHtml).toContain('token=');
+      expect(enviados[0].asunto).toContain(
+        'Código de Recuperación de Contraseña',
+      );
+      expect(enviados[0].contenidoTexto).toMatch(/\b\d{6}\b/);
+      expect(enviados[0].contenidoHtml).not.toContain('token=');
 
       const tokensEnBd = await prisma.passwordResetToken.findMany({
         where: { usuarioId: seed.empresaA.usuarios.admin.id },
@@ -393,11 +396,13 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(tokensEnBd.length).toBeGreaterThan(0);
       const ultimoToken = tokensEnBd[tokensEnBd.length - 1];
       expect(ultimoToken.usadoEn).toBeNull();
+      expect(ultimoToken.verificadoEn).toBeNull();
       expect(ultimoToken.revocadoEn).toBeNull();
+      expect(ultimoToken.intentosFallidos).toBe(0);
       expect(ultimoToken.tokenHash).toHaveLength(64);
     });
 
-    it('R1 Anti-enumeración y cuota: al 4.º intento en 15 min responde 200 idéntico sin generar nuevo token ni despachar correo', async () => {
+    it('R1 Anti-enumeración y cuota: al 4.º intento en 15 min responde 200 idéntico sin generar nuevo código ni despachar correo', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
       const correoUsuario = seed.empresaA.usuarios.capturista.correo;
       const usuarioId = seed.empresaA.usuarios.capturista.id;
@@ -431,7 +436,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
 
       expect(res4.status).toBe(200);
       expect((res4.body as { mensaje: string }).mensaje).toContain(
-        'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+        'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
       );
       expect(
         (await obtenerCorreosSincronizados(mailService, memoryTransport))
@@ -443,7 +448,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(tokensDespues).toBe(3);
     });
 
-    it('R1 Anti-enumeración: si MailService falla, revoca el token en BD y responde 200 OK idéntico sin propagar 500/503', async () => {
+    it('R1 Anti-enumeración: si MailService falla, revoca el código en BD y responde 200 OK idéntico sin propagar 500/503', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
       const correoUsuario = seed.empresaA.usuarios.admin.correo;
       const usuarioId = seed.empresaA.usuarios.admin.id;
@@ -458,7 +463,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
 
       expect(res.status).toBe(200);
       expect((res.body as { mensaje: string }).mensaje).toContain(
-        'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+        'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
       );
 
       await mailService.esperarEnviosPendientes();
@@ -570,7 +575,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         );
         expect(item.res.body).toEqual({
           mensaje:
-            'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.',
+            'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.',
         });
         expect(item.res.headers['content-length']).toBe(longitudEsperada);
       }
@@ -629,10 +634,16 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
   });
 
   // ===========================================================================
-  // 3. Restablecimiento de contraseña
+  // 3. Verificación OTP y restablecimiento de contraseña
   // ===========================================================================
-  describe('3. Restablecimiento de contraseña (POST /api/v1/auth/contrasena/restablecer)', () => {
-    it('debe consumir el token de forma atómica y actualizar la contraseña (Trampa 2)', async () => {
+  describe('3. Verificación OTP y restablecimiento de contraseña', () => {
+    const extraerOtpDeTexto = (texto: string): string => {
+      const match = texto.match(/\b(\d{6})\b/);
+      expect(match).not.toBeNull();
+      return match![1];
+    };
+
+    it('debe verificar el código OTP, emitir tokenCambio uniuso, actualizar contraseña y revocar refresh tokens (Trampa 2)', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
 
       // Login inicial del contador para obtener sesión activa previa
@@ -658,17 +669,47 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         memoryTransport,
       );
       expect(enviados.length).toBe(1);
-      const emailBody = enviados[0].contenidoHtml;
+      const codigoOtp = extraerOtpDeTexto(enviados[0].contenidoTexto ?? '');
 
-      const match = emailBody.match(/token=([a-f0-9]{64})/);
-      expect(match).not.toBeNull();
-      const token = match![1];
+      // No se puede saltar el paso OTP intentando enviar el código directo a /restablecer
+      const saltoRes = await request(server)
+        .post('/api/v1/auth/contrasena/restablecer')
+        .send({
+          token: codigoOtp,
+          nuevaContrasena: 'RestablecidaSegura789!',
+        });
+      expect(saltoRes.status).toBe(400);
 
+      // Paso 2: verificar OTP
+      const verifyRes = await request(server)
+        .post('/api/v1/auth/contrasena/verificar-codigo')
+        .send({
+          correo: seed.empresaA.usuarios.contador.correo,
+          codigo: codigoOtp,
+        });
+      expect(verifyRes.status).toBe(200);
+      const { valido, tokenCambio } = verifyRes.body as {
+        valido: boolean;
+        tokenCambio: string;
+      };
+      expect(valido).toBe(true);
+      expect(tokenCambio).toMatch(/^[a-f0-9]{64}$/);
+
+      // El mismo código OTP no puede reutilizarse una segunda vez
+      const reverifyRes = await request(server)
+        .post('/api/v1/auth/contrasena/verificar-codigo')
+        .send({
+          correo: seed.empresaA.usuarios.contador.correo,
+          codigo: codigoOtp,
+        });
+      expect(reverifyRes.status).toBe(400);
+
+      // Paso 3: restablecer con tokenCambio
       const nuevaClave = 'RestablecidaSegura789!';
       const res = await request(server)
         .post('/api/v1/auth/contrasena/restablecer')
         .send({
-          token,
+          token: tokenCambio,
           nuevaContrasena: nuevaClave,
         });
 
@@ -681,12 +722,13 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         where: { usuarioId: seed.empresaA.usuarios.contador.id },
       });
       const tokenConsumido = tokens[tokens.length - 1];
+      expect(tokenConsumido.verificadoEn).not.toBeNull();
       expect(tokenConsumido.usadoEn).not.toBeNull();
 
       const reusoRes = await request(server)
         .post('/api/v1/auth/contrasena/restablecer')
         .send({
-          token,
+          token: tokenCambio,
           nuevaContrasena: 'OtraClaveCualquiera123!',
         });
 
@@ -708,7 +750,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(refreshViejoRes.status).toBe(401);
     });
 
-    it('5 peticiones concurrentes con el mismo token: exactamente 1 tiene éxito y 4 son rechazadas con 400 TOKEN_RECUPERACION_INVALIDO', async () => {
+    it('debe revocar el OTP al 5.º intento fallido de verificación por fuerza bruta', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
 
       await prisma.passwordResetToken.deleteMany({
@@ -726,18 +768,65 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         mailService,
         memoryTransport,
       );
-      const match =
-        enviados[enviados.length - 1].contenidoHtml.match(
-          /token=([a-f0-9]{64})/,
-        );
-      expect(match).not.toBeNull();
-      const token = match![1];
+      const codigoReal = extraerOtpDeTexto(enviados[0].contenidoTexto ?? '');
+      const codigoErroneo = codigoReal === '000000' ? '111111' : '000000';
+
+      for (let i = 1; i <= 5; i++) {
+        const res = await request(server)
+          .post('/api/v1/auth/contrasena/verificar-codigo')
+          .send({
+            correo: seed.empresaA.usuarios.capturista.correo,
+            codigo: codigoErroneo,
+          });
+        expect(res.status).toBe(400);
+      }
+
+      // Al 6.º intento incluso con el código real ya debe estar revocado
+      const intentoConReal = await request(server)
+        .post('/api/v1/auth/contrasena/verificar-codigo')
+        .send({
+          correo: seed.empresaA.usuarios.capturista.correo,
+          codigo: codigoReal,
+        });
+      expect(intentoConReal.status).toBe(400);
+    });
+
+    it('5 peticiones concurrentes con el mismo token verificado: exactamente 1 tiene éxito y 4 son rechazadas con 400 TOKEN_RECUPERACION_INVALIDO', async () => {
+      const server = app.getHttpServer() as Parameters<typeof request>[0];
+
+      await prisma.passwordResetToken.deleteMany({
+        where: { usuarioId: seed.empresaA.usuarios.capturista.id },
+      });
+      memoryTransport.limpiar();
+
+      await request(server)
+        .post('/api/v1/auth/contrasena/solicitar-recuperacion')
+        .send({
+          correo: seed.empresaA.usuarios.capturista.correo,
+        });
+
+      const enviados = await obtenerCorreosSincronizados(
+        mailService,
+        memoryTransport,
+      );
+      const codigoOtp = extraerOtpDeTexto(
+        enviados[enviados.length - 1].contenidoTexto ?? '',
+      );
+
+      const verifyRes = await request(server)
+        .post('/api/v1/auth/contrasena/verificar-codigo')
+        .send({
+          correo: seed.empresaA.usuarios.capturista.correo,
+          codigo: codigoOtp,
+        });
+      expect(verifyRes.status).toBe(200);
+      const { tokenCambio } = verifyRes.body as { tokenCambio: string };
 
       const promesas = Array.from({ length: 5 }, (_, idx) =>
         request(server)
           .post('/api/v1/auth/contrasena/restablecer')
           .send({
-            token,
+            token: tokenCambio,
             nuevaContrasena: `ClaveConcurrente${idx}!`,
           }),
       );
@@ -755,7 +844,7 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(fallos.length).toBe(4);
     });
 
-    it('debe rechazar con 400 TOKEN_RECUPERACION_INVALIDO si el token expiró', async () => {
+    it('debe rechazar con 400 TOKEN_RECUPERACION_INVALIDO si el código OTP expiró', async () => {
       const server = app.getHttpServer() as Parameters<typeof request>[0];
 
       await request(server)
@@ -768,11 +857,9 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         mailService,
         memoryTransport,
       );
-      const match =
-        enviados[enviados.length - 1].contenidoHtml.match(
-          /token=([a-f0-9]{64})/,
-        );
-      const token = match![1];
+      const codigoOtp = extraerOtpDeTexto(
+        enviados[enviados.length - 1].contenidoTexto ?? '',
+      );
 
       await prisma.passwordResetToken.updateMany({
         where: { usuarioId: seed.empresaA.usuarios.contador.id },
@@ -780,10 +867,10 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       });
 
       const res = await request(server)
-        .post('/api/v1/auth/contrasena/restablecer')
+        .post('/api/v1/auth/contrasena/verificar-codigo')
         .send({
-          token,
-          nuevaContrasena: 'Password123!',
+          correo: seed.empresaA.usuarios.contador.correo,
+          codigo: codigoOtp,
         });
 
       expect(res.status).toBe(400);
@@ -901,6 +988,9 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
         (t) => t.name === 'recuperar-correo',
       );
       const restablecerIp = throttlers.find((t) => t.name === 'restablecer-ip');
+      const verificarCodigoIp = throttlers.find(
+        (t) => t.name === 'verificar-codigo-ip',
+      );
       const cambiarUsuario = throttlers.find(
         (t) => t.name === 'cambiar-usuario',
       );
@@ -916,6 +1006,10 @@ describe('Hito 11E: Gestión de Contraseñas, Recuperación por Correo y Sesione
       expect(restablecerIp).toBeDefined();
       expect(restablecerIp?.ttl).toBe(900_000);
       expect(restablecerIp?.limit).toBe(10);
+
+      expect(verificarCodigoIp).toBeDefined();
+      expect(verificarCodigoIp?.ttl).toBe(900_000);
+      expect(verificarCodigoIp?.limit).toBe(15);
 
       expect(cambiarUsuario).toBeDefined();
       expect(cambiarUsuario?.ttl).toBe(900_000);

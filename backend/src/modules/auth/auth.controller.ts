@@ -19,6 +19,8 @@ import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { CambiarContrasenaDto } from './dto/cambiar-contrasena.dto';
 import { SolicitarRecuperacionDto } from './dto/solicitar-recuperacion.dto';
+import { VerificarCodigoRecuperacionDto } from './dto/verificar-codigo-recuperacion.dto';
+import { VerificarCodigoResponseDto } from './dto/verificar-codigo-response.dto';
 import { RestablecerContrasenaDto } from './dto/restablecer-contrasena.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -137,9 +139,9 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Solicitar restablecimiento de contraseña vía correo (RN-040 y §3.23.1)',
+      'Solicitar restablecimiento de contraseña mediante código OTP por correo (RN-040 y §3.23.1)',
     description:
-      'Genera un token uniuso con hash SHA-256 (validez 15 min) y envía el enlace vía Brevo. Responde siempre 200 OK idéntico por anti-enumeración.',
+      'Genera un código OTP de 6 dígitos con hash SHA-256 (validez 15 min) y lo envía por correo vía Brevo. Responde siempre 200 OK idéntico por anti-enumeración.',
   })
   @ApiResponse({
     status: 200,
@@ -154,13 +156,37 @@ export class AuthController {
   }
 
   @Public()
+  @Post('contrasena/verificar-codigo')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Verificar código OTP de 6 dígitos para habilitar el cambio de contraseña (§3.23.1)',
+    description:
+      'Valida el código OTP de 6 dígitos en tiempo constante (máx 5 intentos), invalida el OTP y emite un token temporal uniuso para el paso final.',
+  })
+  @ApiResponse({
+    status: 200,
+    type: VerificarCodigoResponseDto,
+    description: 'Código OTP validado; devuelve token temporal de cambio',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Código inválido, expirado o límite de intentos excedido',
+  })
+  async verificarCodigoRecuperacion(
+    @Body() dto: VerificarCodigoRecuperacionDto,
+  ): Promise<VerificarCodigoResponseDto> {
+    return this.authService.verificarCodigoRecuperacion(dto);
+  }
+
+  @Public()
   @Post('contrasena/restablecer')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Restablecer contraseña mediante token de recuperación uniuso (§3.23.1)',
+      'Restablecer contraseña mediante token temporal verificado por OTP (§3.23.1)',
     description:
-      'Consume de forma atómica el token uniuso (SHA-256), actualiza la contraseña a Argon2id, revoca Refresh Tokens e invalida Access Tokens previos.',
+      'Consume de forma atómica el token temporal verificado (SHA-256), actualiza la contraseña a Argon2id, revoca Refresh Tokens e invalida Access Tokens previos.',
   })
   @ApiResponse({
     status: 200,

@@ -67,30 +67,29 @@ describe('MailService (Hito 11E)', () => {
     const service = new MailService(configService);
     const transport = service.getTransport() as MemoryTransport;
 
-    await service.enviarRecuperacionContrasena(
+    await service.enviarCodigoRecuperacionContrasena(
       'agricultor@ejemplo.com',
       'Don Ramón',
-      'https://app.rentabilidad.com/restablecer?token=abc123token',
-      'abc123token',
+      '482910',
+      15,
     );
 
     const correos = transport.obtenerCorreos();
     expect(correos).toHaveLength(1);
     expect(correos[0].destinatario).toBe('agricultor@ejemplo.com');
     expect(correos[0].nombreDestinatario).toBe('Don Ramón');
-    expect(correos[0].asunto).toBe('Restablecimiento de Contraseña - Cultiva+');
+    expect(correos[0].asunto).toBe(
+      'Código de Recuperación de Contraseña - Cultiva+',
+    );
     expect(correos[0].contenidoHtml).toContain('Cultiva+');
     expect(correos[0].contenidoHtml).toContain(
       'https://pub-fd463190d43e4b3a84df5cf12cd2aa6e.r2.dev/logo_redimensionado.png',
     );
-    expect(correos[0].contenidoHtml).toContain(
-      'https://app.rentabilidad.com/restablecer?token=abc123token',
-    );
+    expect(correos[0].contenidoHtml).toContain('482910');
+    expect(correos[0].contenidoHtml).not.toContain('#token=');
     expect(correos[0].contenidoHtml).toContain('15 minutos');
     expect(correos[0].contenidoTexto).toContain('Cultiva+');
-    expect(correos[0].contenidoTexto).toContain(
-      'https://app.rentabilidad.com/restablecer?token=abc123token',
-    );
+    expect(correos[0].contenidoTexto).toContain('482910');
   });
 
   it('debe enviar código OTP de verificación de registro con marca Cultiva+, logo y escape HTML', async () => {
@@ -250,11 +249,10 @@ describe('MailService (Hito 11E)', () => {
         },
       );
       const serviceDev = new MailService(configService);
-      await serviceDev.enviarRecuperacionContrasena(
+      await serviceDev.enviarCodigoRecuperacionContrasena(
         'dev@test.com',
         'Dev User',
-        'http://localhost#token=123',
-        '123',
+        '123456',
       );
       expect(spyLogger).toHaveBeenCalledWith(
         expect.stringContaining('[RECUPERACIÓN LOCAL]'),
@@ -271,11 +269,10 @@ describe('MailService (Hito 11E)', () => {
         },
       );
       const serviceProd = new MailService(configService);
-      await serviceProd.enviarRecuperacionContrasena(
+      await serviceProd.enviarCodigoRecuperacionContrasena(
         'prod@test.com',
         'Prod User',
-        'https://app#token=123',
-        '123',
+        '123456',
       );
       expect(spyLogger).not.toHaveBeenCalled();
 
@@ -289,11 +286,10 @@ describe('MailService (Hito 11E)', () => {
         },
       );
       const serviceNoEnv = new MailService(configService);
-      await serviceNoEnv.enviarRecuperacionContrasena(
+      await serviceNoEnv.enviarCodigoRecuperacionContrasena(
         'noenv@test.com',
         'NoEnv User',
-        'http://localhost#token=123',
-        '123',
+        '123456',
       );
       expect(spyLogger).not.toHaveBeenCalled();
 
@@ -311,10 +307,10 @@ describe('MailService (Hito 11E)', () => {
       const service = new MailService(configService);
       const transport = service.getTransport() as MemoryTransport;
 
-      await service.enviarRecuperacionContrasena(
+      await service.enviarCodigoRecuperacionContrasena(
         'xss@test.com',
         '<script>x</script>',
-        'http://localhost#token=abc',
+        '654321',
       );
 
       const [correo] = transport.obtenerCorreos();
@@ -447,18 +443,16 @@ describe('MailService (Hito 11E)', () => {
         });
 
         const serviceProd = new MailService(configService);
-        await serviceProd.enviarRecuperacionContrasena(
+        await serviceProd.enviarCodigoRecuperacionContrasena(
           'paciente@secreto.org',
           'Paciente Seguro',
-          'https://seguro.org/reset#token=token_prod_998877',
-          'token_prod_998877',
+          '998877',
         );
 
         const logsProd = extraerMensajes([spyLog, spyError, spyWarn]);
 
         expect(logsProd).not.toContain('paciente@secreto.org');
-        expect(logsProd).not.toContain('token_prod_998877');
-        expect(logsProd).not.toContain('https://seguro.org');
+        expect(logsProd).not.toContain('998877');
       } finally {
         spyLog.mockRestore();
         spyError.mockRestore();

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/models.dart';
-import '../data/auth_service.dart';
 import '../data/store.dart';
 import '../features/catalog/catalog_forms.dart';
 import '../features/operations/forms.dart';
@@ -20,12 +19,18 @@ GoRouter createAppRouter(AppStore store) => GoRouter(
         path == '/splash' ||
         path == '/login' ||
         path == '/company/new' ||
+        path == '/recuperar-contrasena' ||
+        path == '/verificar-codigo-contrasena' ||
         path == '/restablecer-contrasena';
 
     if (!store.isAuthenticated) {
       return isPublicRoute ? null : '/login';
     }
-    if (path == '/restablecer-contrasena') return null;
+    if (path == '/recuperar-contrasena' ||
+        path == '/verificar-codigo-contrasena' ||
+        path == '/restablecer-contrasena') {
+      return null;
+    }
     if (isPublicRoute) return _homeFor(store.role);
 
     final role = store.role;
@@ -78,11 +83,31 @@ GoRouter createAppRouter(AppStore store) => GoRouter(
     GoRoute(path: '/splash', builder: (_, __) => const SplashScreen()),
     GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
     GoRoute(
+      path: '/recuperar-contrasena',
+      builder: (_, state) {
+        final queryEmail = state.uri.queryParameters['correo'];
+        final extraEmail = state.extra is String ? state.extra as String : '';
+        return ForgotPasswordScreen(initialEmail: queryEmail ?? extraEmail);
+      },
+    ),
+    GoRoute(
+      path: '/verificar-codigo-contrasena',
+      builder: (_, state) {
+        final queryEmail = state.uri.queryParameters['correo'];
+        final extraEmail = state.extra is String ? state.extra as String : '';
+        return VerifyRecoveryOtpScreen(email: queryEmail ?? extraEmail);
+      },
+    ),
+    GoRoute(
       path: '/restablecer-contrasena',
-      builder:
-          (_, state) => RecoveryPasswordScreen(
-            initialToken: recoveryTokenFromInput(state.uri.toString()),
-          ),
+      builder: (_, state) {
+        final extra =
+            state.extra is Map ? state.extra as Map : const <String, dynamic>{};
+        return RecoveryPasswordScreen(
+          email: '${extra['email'] ?? ''}',
+          resetToken: '${extra['resetToken'] ?? ''}',
+        );
+      },
     ),
     GoRoute(
       path: '/company/new',

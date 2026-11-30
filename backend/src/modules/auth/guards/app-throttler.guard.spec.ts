@@ -352,4 +352,46 @@ describe('AppThrottlerGuard (Bloque 2 — Throttling)', () => {
 
     storage.onApplicationShutdown();
   });
+
+  it('aplica rate limiting por IP a verificarCodigoRecuperacion en AuthController', async () => {
+    const options = crearThrottlerOptions({
+      enabled: true,
+      verificarCodigoIpLimit: 2,
+      verificarCodigoIpTtlMs: 900_000,
+    });
+    const storage = new ThrottlerStorageService();
+    const reflector = new Reflector();
+    const guard = new AppThrottlerGuard(options, storage, reflector);
+    await guard.onModuleInit();
+
+    class AuthController {}
+    const verificarHandler = function verificarCodigoRecuperacion() {};
+
+    const crearContextoVerificar = (ip = '198.51.100.77'): ExecutionContext =>
+      ({
+        getClass: () => AuthController,
+        getHandler: () => verificarHandler,
+        switchToHttp: () => ({
+          getRequest: () => ({ ip, method: 'POST', headers: {} }),
+          getResponse: () => ({
+            header: () => undefined,
+            setHeader: () => undefined,
+          }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    await expect(guard.canActivate(crearContextoVerificar())).resolves.toBe(
+      true,
+    );
+    await expect(guard.canActivate(crearContextoVerificar())).resolves.toBe(
+      true,
+    );
+    await expect(
+      guard.canActivate(crearContextoVerificar()),
+    ).rejects.toMatchObject({
+      code: CodigoError.DEMASIADAS_PETICIONES,
+    });
+
+    storage.onApplicationShutdown();
+  });
 });

@@ -13,7 +13,6 @@ import '../../core/theme.dart';
 import '../../core/validation.dart';
 import '../../core/widgets.dart';
 import '../../data/api_client.dart';
-import '../../data/auth_service.dart';
 import '../../data/backend_repository.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
@@ -309,59 +308,415 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class RecoveryPasswordScreen extends StatefulWidget {
-  const RecoveryPasswordScreen({this.initialToken = '', super.key});
+class ForgotPasswordScreen extends StatefulWidget {
+  const ForgotPasswordScreen({this.initialEmail = '', super.key});
 
-  final String initialToken;
+  final String initialEmail;
+
+  @override
+  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+}
+
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+  final formKey = GlobalKey<FormState>();
+  late final emailController = TextEditingController(
+    text: widget.initialEmail.trim(),
+  );
+  final apiClient = ApiClient();
+  bool isSubmitting = false;
+  String? errorMessage;
+
+  @override
+  void dispose() {
+    emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (isSubmitting || !formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    final email = emailController.text.trim().toLowerCase();
+    setState(() {
+      isSubmitting = true;
+      errorMessage = null;
+    });
+    try {
+      await apiClient.dio.post<void>(
+        'auth/contrasena/solicitar-recuperacion',
+        data: {'correo': email},
+        options: Options(extra: {'skipAuthRefresh': true}),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Si el correo está registrado, te llegará un código de verificación de 6 dígitos.',
+          ),
+        ),
+      );
+      context.push('/verificar-codigo-contrasena', extra: email);
+    } on DioException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = ApiException.fromDio(error).message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = error.message);
+    } finally {
+      if (mounted) setState(() => isSubmitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AccessScaffold(
+      compactBrand: true,
+      appName: 'Cultiva+',
+      onBack: () => context.pop(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Cambiar contraseña',
+            textAlign: TextAlign.center,
+            style: Theme.of(
+              context,
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Ingresa el correo de tu cuenta y te enviaremos un código de verificación de 6 dígitos.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 24),
+          Form(
+            key: formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  enabled: !isSubmitting,
+                  controller: emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  decoration: const InputDecoration(
+                    labelText: 'Correo electrónico',
+                    hintText: 'nombre@rancho.mx',
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
+                  ),
+                  validator:
+                      (value) => validateEmailAddress(value, required: true),
+                ),
+                if (errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    errorMessage!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: isSubmitting ? null : _submit,
+                  child: Text(
+                    isSubmitting ? 'Enviando código…' : 'Enviar código',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class VerifyRecoveryOtpScreen extends StatefulWidget {
+  const VerifyRecoveryOtpScreen({required this.email, super.key});
+
+  final String email;
+
+  @override
+  State<VerifyRecoveryOtpScreen> createState() =>
+      _VerifyRecoveryOtpScreenState();
+}
+
+class _VerifyRecoveryOtpScreenState extends State<VerifyRecoveryOtpScreen> {
+  final formKey = GlobalKey<FormState>();
+  final otpController = TextEditingController();
+  final apiClient = ApiClient();
+  Timer? _cooldownTimer;
+  int _resendSecondsLeft = 60;
+  bool isVerifying = false;
+  bool isResending = false;
+  String? errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _startResendCooldown();
+  }
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    otpController.dispose();
+    super.dispose();
+  }
+
+  void _startResendCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _resendSecondsLeft = 60);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendSecondsLeft <= 1) {
+        timer.cancel();
+        setState(() => _resendSecondsLeft = 0);
+      } else {
+        setState(() => _resendSecondsLeft--);
+      }
+    });
+  }
+
+  Future<void> _verifyCode() async {
+    if (isVerifying || !formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      isVerifying = true;
+      errorMessage = null;
+    });
+    try {
+      final response = await apiClient.dio.post<Map<String, dynamic>>(
+        'auth/contrasena/verificar-codigo',
+        data: {
+          'correo': widget.email.trim().toLowerCase(),
+          'codigo': otpController.text.trim(),
+        },
+        options: Options(extra: {'skipAuthRefresh': true}),
+      );
+      final tokenCambio = response.data?['tokenCambio'];
+      if (tokenCambio is! String || tokenCambio.trim().isEmpty) {
+        throw const ApiException(
+          'No se pudo validar el código de verificación. Intenta de nuevo.',
+        );
+      }
+      if (!mounted) return;
+      context.pushReplacement(
+        '/restablecer-contrasena',
+        extra: {
+          'email': widget.email.trim().toLowerCase(),
+          'resetToken': tokenCambio.trim(),
+        },
+      );
+    } on DioException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = ApiException.fromDio(error).message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = error.message);
+    } finally {
+      if (mounted) setState(() => isVerifying = false);
+    }
+  }
+
+  Future<void> _resendCode() async {
+    if (isResending || _resendSecondsLeft > 0) return;
+    setState(() {
+      isResending = true;
+      errorMessage = null;
+    });
+    try {
+      await apiClient.dio.post<void>(
+        'auth/contrasena/solicitar-recuperacion',
+        data: {'correo': widget.email.trim().toLowerCase()},
+        options: Options(extra: {'skipAuthRefresh': true}),
+      );
+      if (!mounted) return;
+      _startResendCooldown();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Solicitamos un nuevo código de verificación para ${widget.email}.',
+          ),
+        ),
+      );
+    } on DioException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = ApiException.fromDio(error).message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => errorMessage = error.message);
+    } finally {
+      if (mounted) setState(() => isResending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanEmail = widget.email.trim();
+    return AccessScaffold(
+      compactBrand: true,
+      appName: 'Cultiva+',
+      onBack: () => context.pop(),
+      child:
+          cleanEmail.isEmpty
+              ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const InfoBanner(
+                    title: 'Correo requerido',
+                    text:
+                        'Primero ingresa el correo de tu cuenta para enviarte el código de verificación.',
+                    tone: AppColors.amber,
+                    icon: Icons.mark_email_unread_outlined,
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => context.go('/recuperar-contrasena'),
+                    child: const Text('Ingresar correo'),
+                  ),
+                ],
+              )
+              : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Código de verificación',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Ingresa el código de 6 dígitos que enviamos a $cleanEmail. Revisa también tu carpeta de spam.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 24),
+                  Form(
+                    key: formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          enabled: !isVerifying,
+                          controller: otpController,
+                          autofocus: true,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 6,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Código de verificación',
+                            hintText: '000000',
+                            counterText: '',
+                            prefixIcon: Icon(Icons.pin_outlined),
+                          ),
+                          validator: (value) {
+                            if (!RegExp(
+                              r'^\d{6}$',
+                            ).hasMatch((value ?? '').trim())) {
+                              return 'Escribe los 6 dígitos del código recibido.';
+                            }
+                            return null;
+                          },
+                        ),
+                        if (errorMessage != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            errorMessage!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: isVerifying ? null : _verifyCode,
+                          child: Text(
+                            isVerifying ? 'Verificando…' : 'Verificar código',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed:
+                              isResending || _resendSecondsLeft > 0
+                                  ? null
+                                  : _resendCode,
+                          child: Text(
+                            _resendSecondsLeft > 0
+                                ? 'Reenviar código en ${_resendSecondsLeft}s'
+                                : isResending
+                                ? 'Reenviando…'
+                                : 'Reenviar código',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+    );
+  }
+}
+
+class RecoveryPasswordScreen extends StatefulWidget {
+  const RecoveryPasswordScreen({
+    this.email = '',
+    this.resetToken = '',
+    super.key,
+  });
+
+  final String email;
+  final String resetToken;
 
   @override
   State<RecoveryPasswordScreen> createState() => _RecoveryPasswordScreenState();
 }
 
 class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
-  final token = TextEditingController();
+  final formKey = GlobalKey<FormState>();
   final password = TextEditingController();
   final confirmation = TextEditingController();
   final apiClient = ApiClient();
   bool showNewPassword = false;
   bool showConfirmPassword = false;
   bool isSaving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    token.text = recoveryTokenFromInput(widget.initialToken);
-  }
+  String? errorMessage;
 
   @override
   void dispose() {
-    token.dispose();
     password.dispose();
     confirmation.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (isSaving) return;
-    if (token.text.trim().isEmpty ||
-        password.text.length < 6 ||
-        password.text != confirmation.text) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Revisa el enlace y confirma una contraseña de al menos 6 caracteres.',
-          ),
-        ),
-      );
-      return;
-    }
-
-    setState(() => isSaving = true);
+    if (isSaving || !formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      isSaving = true;
+      errorMessage = null;
+    });
     try {
       await apiClient.dio.post<void>(
         'auth/contrasena/restablecer',
         data: {
-          'token': recoveryTokenFromInput(token.text),
+          'token': widget.resetToken,
           'nuevaContrasena': password.text,
         },
         options: Options(extra: {'skipAuthRefresh': true}),
@@ -374,14 +729,12 @@ class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
       context.go('/login');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Contraseña restablecida. Ya puedes iniciar sesión.'),
+          content: Text('Contraseña actualizada. Ya puedes iniciar sesión.'),
         ),
       );
     } on DioException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ApiException.fromDio(error).message)),
-      );
+      setState(() => errorMessage = ApiException.fromDio(error).message);
     } finally {
       if (mounted) setState(() => isSaving = false);
     }
@@ -389,79 +742,138 @@ class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Restablecer contraseña')),
-      body: SafeArea(
-        bottom: true,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
-          children: [
-            const Text(
-              'Ingresa el código o enlace que recibiste por correo y escribe tu nueva contraseña. El enlace vence a los 15 minutos.',
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: token,
-              decoration: const InputDecoration(
-                labelText: 'Código o enlace de recuperación',
-                prefixIcon: Icon(Icons.key_rounded),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: password,
-              obscureText: !showNewPassword,
-              decoration: InputDecoration(
-                labelText: 'Nueva contraseña',
-                helperText: 'Mínimo 6 caracteres.',
-                prefixIcon: const Icon(Icons.lock_outline_rounded),
-                suffixIcon: IconButton(
-                  tooltip:
-                      showNewPassword
-                          ? 'Ocultar contraseña'
-                          : 'Mostrar contraseña',
-                  onPressed:
-                      () => setState(() => showNewPassword = !showNewPassword),
-                  icon: Icon(
-                    showNewPassword
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
+    final hasVerifiedToken = widget.resetToken.trim().isNotEmpty;
+    return AccessScaffold(
+      compactBrand: true,
+      appName: 'Cultiva+',
+      onBack: () => context.pop(),
+      child:
+          !hasVerifiedToken
+              ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const InfoBanner(
+                    title: 'Verificación necesaria',
+                    text:
+                        'Primero debes verificar el código de 6 dígitos enviado a tu correo antes de cambiar la contraseña.',
+                    tone: AppColors.amber,
+                    icon: Icons.verified_user_outlined,
                   ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: confirmation,
-              obscureText: !showConfirmPassword,
-              decoration: InputDecoration(
-                labelText: 'Confirmar nueva contraseña',
-                prefixIcon: const Icon(Icons.verified_user_outlined),
-                suffixIcon: IconButton(
-                  tooltip:
-                      showConfirmPassword
-                          ? 'Ocultar contraseña'
-                          : 'Mostrar contraseña',
-                  onPressed:
-                      () => setState(
-                        () => showConfirmPassword = !showConfirmPassword,
-                      ),
-                  icon: Icon(
-                    showConfirmPassword
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => context.go('/recuperar-contrasena'),
+                    child: const Text('Solicitar código por correo'),
                   ),
-                ),
+                ],
+              )
+              : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Nueva contraseña',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.email.isNotEmpty
+                        ? 'Código verificado para ${widget.email}. Define tu nueva contraseña para completar el cambio.'
+                        : 'Código verificado. Define tu nueva contraseña para completar el cambio.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 24),
+                  Form(
+                    key: formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          enabled: !isSaving,
+                          controller: password,
+                          obscureText: !showNewPassword,
+                          decoration: InputDecoration(
+                            labelText: 'Nueva contraseña',
+                            helperText: 'Mínimo 6 caracteres.',
+                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            suffixIcon: IconButton(
+                              tooltip:
+                                  showNewPassword
+                                      ? 'Ocultar contraseña'
+                                      : 'Mostrar contraseña',
+                              onPressed:
+                                  () => setState(
+                                    () => showNewPassword = !showNewPassword,
+                                  ),
+                              icon: Icon(
+                                showNewPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
+                          ),
+                          validator:
+                              (value) =>
+                                  (value ?? '').length < 6
+                                      ? 'La contraseña debe tener al menos 6 caracteres.'
+                                      : null,
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          enabled: !isSaving,
+                          controller: confirmation,
+                          obscureText: !showConfirmPassword,
+                          decoration: InputDecoration(
+                            labelText: 'Confirmar nueva contraseña',
+                            prefixIcon: const Icon(Icons.verified_user_outlined),
+                            suffixIcon: IconButton(
+                              tooltip:
+                                  showConfirmPassword
+                                      ? 'Ocultar contraseña'
+                                      : 'Mostrar contraseña',
+                              onPressed:
+                                  () => setState(
+                                    () =>
+                                        showConfirmPassword =
+                                            !showConfirmPassword,
+                                  ),
+                              icon: Icon(
+                                showConfirmPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
+                          ),
+                          validator:
+                              (value) =>
+                                  value != password.text
+                                      ? 'Las contraseñas no coinciden.'
+                                      : null,
+                        ),
+                        if (errorMessage != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            errorMessage!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: isSaving ? null : _submit,
+                          child: Text(
+                            isSaving ? 'Guardando…' : 'Cambiar contraseña',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: isSaving ? null : _submit,
-              child: Text(isSaving ? 'Guardando…' : 'Restablecer contraseña'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -512,231 +924,8 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _recoverPassword() async {
-    final email = TextEditingController(text: emailController.text);
-    final token = TextEditingController();
-    final password = TextEditingController();
-    final confirmation = TextEditingController();
-    final apiClient = ApiClient();
-    var codeSent = false;
-    var isSubmittingRecovery = false;
-    var showRecoveryPassword = false;
-    var showRecoveryConfirm = false;
-    String? dialogError;
-    await showDialog<void>(
-      context: context,
-      builder:
-          (dialogContext) => StatefulBuilder(
-            builder:
-                (dialogContext, setDialogState) => AlertDialog(
-                  title: Text(
-                    codeSent ? 'Restablecer contraseña' : 'Recuperar acceso',
-                  ),
-                  content: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!codeSent) ...[
-                          const Text(
-                            'Te enviaremos un enlace si el correo está registrado.',
-                          ),
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: email,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: const InputDecoration(
-                              labelText: 'Correo electrónico',
-                            ),
-                          ),
-                        ] else ...[
-                          const Text(
-                            'Si el correo está registrado, recibirás instrucciones. Revisa tu correo y la carpeta de spam.',
-                          ),
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: token,
-                            decoration: const InputDecoration(
-                              labelText: 'Token o enlace de recuperación',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: password,
-                            obscureText: !showRecoveryPassword,
-                            decoration: InputDecoration(
-                              labelText: 'Nueva contraseña',
-                              helperText: 'Mínimo 6 caracteres.',
-                              suffixIcon: IconButton(
-                                tooltip:
-                                    showRecoveryPassword
-                                        ? 'Ocultar contraseña'
-                                        : 'Mostrar contraseña',
-                                onPressed:
-                                    () => setDialogState(
-                                      () =>
-                                          showRecoveryPassword =
-                                              !showRecoveryPassword,
-                                    ),
-                                icon: Icon(
-                                  showRecoveryPassword
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: confirmation,
-                            obscureText: !showRecoveryConfirm,
-                            decoration: InputDecoration(
-                              labelText: 'Confirmar contraseña',
-                              suffixIcon: IconButton(
-                                tooltip:
-                                    showRecoveryConfirm
-                                        ? 'Ocultar contraseña'
-                                        : 'Mostrar contraseña',
-                                onPressed:
-                                    () => setDialogState(
-                                      () =>
-                                          showRecoveryConfirm =
-                                              !showRecoveryConfirm,
-                                    ),
-                                icon: Icon(
-                                  showRecoveryConfirm
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (dialogError != null) ...[
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              dialogError!,
-                              style: TextStyle(
-                                color:
-                                    Theme.of(dialogContext).colorScheme.error,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed:
-                          isSubmittingRecovery
-                              ? null
-                              : () => Navigator.pop(dialogContext),
-                      child: const Text('Cerrar'),
-                    ),
-                    FilledButton(
-                      onPressed:
-                          isSubmittingRecovery
-                              ? null
-                              : () async {
-                                setDialogState(() {
-                                  isSubmittingRecovery = true;
-                                  dialogError = null;
-                                });
-                                try {
-                                  if (!codeSent) {
-                                    final address = email.text.trim();
-                                    if (!RegExp(
-                                      r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
-                                    ).hasMatch(address)) {
-                                      setDialogState(
-                                        () =>
-                                            dialogError =
-                                                'Escribe un correo electrónico válido.',
-                                      );
-                                      return;
-                                    }
-                                    await apiClient.dio.post<void>(
-                                      'auth/contrasena/solicitar-recuperacion',
-                                      data: {'correo': address.toLowerCase()},
-                                      options: Options(
-                                        extra: {'skipAuthRefresh': true},
-                                      ),
-                                    );
-                                    if (!dialogContext.mounted) return;
-                                    setDialogState(() => codeSent = true);
-                                  } else {
-                                    final recoveryToken =
-                                        recoveryTokenFromInput(token.text);
-                                    if (recoveryToken.isEmpty ||
-                                        password.text.length < 6 ||
-                                        password.text != confirmation.text) {
-                                      setDialogState(
-                                        () =>
-                                            dialogError =
-                                                'Revisa el token y confirma una contraseña de al menos 6 caracteres.',
-                                      );
-                                      return;
-                                    }
-                                    await apiClient.dio.post<void>(
-                                      'auth/contrasena/restablecer',
-                                      data: {
-                                        'token': recoveryToken,
-                                        'nuevaContrasena': password.text,
-                                      },
-                                      options: Options(
-                                        extra: {'skipAuthRefresh': true},
-                                      ),
-                                    );
-                                    if (!dialogContext.mounted) return;
-                                    Navigator.pop(dialogContext);
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                            'Contraseña restablecida. Ya puedes iniciar sesión.',
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                } on DioException catch (error) {
-                                  if (dialogContext.mounted) {
-                                    setDialogState(
-                                      () =>
-                                          dialogError =
-                                              ApiException.fromDio(
-                                                error,
-                                              ).message,
-                                    );
-                                  }
-                                } on ApiException catch (error) {
-                                  if (dialogContext.mounted) {
-                                    setDialogState(
-                                      () => dialogError = error.message,
-                                    );
-                                  }
-                                } finally {
-                                  if (dialogContext.mounted) {
-                                    setDialogState(
-                                      () => isSubmittingRecovery = false,
-                                    );
-                                  }
-                                }
-                              },
-                      child: Text(codeSent ? 'Restablecer' : 'Enviar enlace'),
-                    ),
-                  ],
-                ),
-          ),
-    );
-    email.dispose();
-    token.dispose();
-    password.dispose();
-    confirmation.dispose();
+  void _openRecoveryFlow() {
+    context.push('/recuperar-contrasena', extra: emailController.text.trim());
   }
 
   @override
@@ -830,7 +1019,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        onPressed: isLoading ? null : _recoverPassword,
+                        onPressed: isLoading ? null : _openRecoveryFlow,
                         child: const Text(
                           '¿Olvidaste tu contraseña?',
                           textAlign: TextAlign.end,
@@ -1941,17 +2130,12 @@ class CaptureHomeScreen extends StatelessWidget {
               ? 'Hola, ${store.currentUser.name.split(' ').first}'
               : 'Captura rápida',
       current: 'capture',
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/form/activity'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Nuevo registro'),
-      ),
       body: RefreshIndicator(
         color: AppColors.green,
         onRefresh: store.loadWorkspace,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -5001,6 +5185,7 @@ class MoreScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(22),
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
                   padding: const EdgeInsets.all(14),
@@ -5023,24 +5208,70 @@ class MoreScreen extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      Text(
-                        [if (planName != null) planName, roleLabel].join(' · '),
-                        style: const TextStyle(color: Colors.white70),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            [
+                              if (planName != null) planName,
+                              roleLabel,
+                            ].join(' · '),
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                          if (subscription != null)
+                            Builder(
+                              builder: (context) {
+                                final isOk =
+                                    subscription == 'ACTIVA' ||
+                                    subscription == 'PRUEBA';
+                                final fg =
+                                    isOk ? Colors.white : AppColors.red;
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        isOk
+                                            ? Colors.white.withValues(
+                                              alpha: .18,
+                                            )
+                                            : Colors.white,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        isOk
+                                            ? Icons.verified_rounded
+                                            : Icons.warning_rounded,
+                                        size: 13,
+                                        color: fg,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        subscription,
+                                        style: TextStyle(
+                                          color: fg,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                if (subscription != null)
-                  StatusPill(
-                    subscription,
-                    subscription == 'ACTIVA' || subscription == 'PRUEBA'
-                        ? AppColors.lime
-                        : AppColors.red,
-                    icon:
-                        subscription == 'ACTIVA' || subscription == 'PRUEBA'
-                            ? Icons.verified_rounded
-                            : Icons.warning_rounded,
-                  ),
               ],
             ),
           ),
@@ -7176,26 +7407,56 @@ class _ReportsModuleState extends State<_ReportsModule> {
             Card(
               child: Column(
                 children: [
-                  ListTile(
-                    leading: const IconBox(Icons.assessment_rounded),
-                    title: Text('${cycle.crop} · ${cycle.parcel}'),
-                    subtitle: Text(
-                      [
-                        if (cycle.displayName.isNotEmpty) cycle.displayName,
-                        'Estado: ${cycleStatusStyle(cycle.status).label}',
-                      ].join(' · '),
-                    ),
-                    trailing:
-                        activeSelection == null
-                            ? TextButton(
-                              onPressed:
-                                  () => setState(
-                                    () => selectedCycleId = cycle.id,
+                  Builder(
+                    builder: (context) {
+                      final cycleStatus = cycleStatusStyle(cycle.status);
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const IconBox(Icons.assessment_rounded),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: StatusPill(
+                                      cycleStatus.label,
+                                      cycleStatus.color,
+                                      icon: cycleStatus.icon,
+                                    ),
                                   ),
-                              child: const Text('Ver desglose'),
-                            )
-                            : null,
+                                ),
+                                if (activeSelection == null)
+                                  TextButton(
+                                    onPressed:
+                                        () => setState(
+                                          () => selectedCycleId = cycle.id,
+                                        ),
+                                    child: const Text('Ver desglose'),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              '${cycle.crop} · ${cycle.parcel}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            if (cycle.displayName.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                cycle.displayName,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
                   ),
+                  const Divider(height: 12),
                   _DetailValueTile(
                     label: 'Superficie sembrada',
                     value: '${cycle.area} ha',
@@ -8261,6 +8522,22 @@ Future<void> _changePassword(BuildContext context) async {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextButton(
+                          onPressed:
+                              isSaving
+                                  ? null
+                                  : () {
+                                    Navigator.pop(sheetContext);
+                                    pageContext.push(
+                                      '/recuperar-contrasena',
+                                      extra: store.currentUser.email,
+                                    );
+                                  },
+                          child: const Text(
+                            '¿Prefieres cambiarla con un código OTP al correo?',
+                          ),
                         ),
                       ],
                     ),

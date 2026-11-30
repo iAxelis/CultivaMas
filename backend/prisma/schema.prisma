@@ -231,14 +231,16 @@ model RefreshToken {
 }
 
 model PasswordResetToken {
-  id          Int       @id @default(autoincrement())
-  usuarioId   Int
-  tokenHash   String    @unique @db.VarChar(64)
-  expiraEn    DateTime
-  usadoEn     DateTime?
-  revocadoEn  DateTime?
-  ipSolicitud String?   @db.VarChar(45)
-  createdAt   DateTime  @default(now())
+  id               Int       @id @default(autoincrement())
+  usuarioId        Int
+  tokenHash        String    @unique @db.VarChar(64)
+  expiraEn         DateTime
+  intentosFallidos Int       @default(0)
+  verificadoEn     DateTime?
+  usadoEn          DateTime?
+  revocadoEn       DateTime?
+  ipSolicitud      String?   @db.VarChar(45)
+  createdAt        DateTime  @default(now())
 
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 

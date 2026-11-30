@@ -73,7 +73,8 @@ class _DataFormScreenState extends State<DataFormScreen> {
   String unit = 'kg';
   String activityType = 'Aplicación foliar';
   String responsible = '';
-  String expenseCategory = '';
+  int? expenseCategoryId;
+  int? expenseSubcategoryId;
   String supplierId = '';
   String linkedActivity = 'Sin actividad';
   String expenseUnit = 'pieza';
@@ -212,18 +213,6 @@ class _DataFormScreenState extends State<DataFormScreen> {
       if ('${row['nombre']}'.toLowerCase() == name.toLowerCase()) return row;
     }
     throw ApiException('Selecciona $label del catálogo vigente.');
-  }
-
-  List<Map<String, dynamic>> _expenseCategoryRows(AppStore store) {
-    final rows = <Map<String, dynamic>>[];
-    for (final category in store.catalogs['expenseCategories'] ?? []) {
-      rows.add(category);
-      final children = category['subcategorias'];
-      if (children is List) {
-        rows.addAll(children.whereType<Map>().map(Map<String, dynamic>.from));
-      }
-    }
-    return rows;
   }
 
   int _unitId(AppStore store, String label) {
@@ -546,7 +535,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
     }
     switch (widget.type) {
       case 'expense':
-        if (expenseCategory.isEmpty) {
+        if (expenseCategoryId == null) {
           return 'Selecciona una categoría de gasto.';
         }
         if (_number(quantityController) <= 0) {
@@ -858,13 +847,23 @@ class _DataFormScreenState extends State<DataFormScreen> {
   }
 
   List<Widget> _expenseFields(AppStore store) {
-    final categoryRows = _expenseCategoryRows(store);
-    final categories = categoryRows.map((row) => '${row['nombre']}').toList();
-    if (expenseCategory.isEmpty && categories.isNotEmpty) {
-      expenseCategory = categories.first;
+    final categoryTree = buildExpenseCategoryTree(store);
+    ExpenseCategoryNode? selectedParent;
+    for (final node in categoryTree) {
+      if (node.id == expenseCategoryId) {
+        selectedParent = node;
+        break;
+      }
     }
-    if (categories.isNotEmpty && !categories.contains(expenseCategory)) {
-      expenseCategory = categories.first;
+    if (selectedParent == null && categoryTree.isNotEmpty) {
+      selectedParent = categoryTree.first;
+      expenseCategoryId = selectedParent.id;
+      expenseSubcategoryId = null;
+    }
+    final subcategories = selectedParent?.children ?? const <ExpenseCategoryNode>[];
+    if (expenseSubcategoryId != null &&
+        !subcategories.any((sub) => sub.id == expenseSubcategoryId)) {
+      expenseSubcategoryId = null;
     }
     final activeSuppliers =
         store.suppliers.where((supplier) => supplier.active).toList();
@@ -901,23 +900,59 @@ class _DataFormScreenState extends State<DataFormScreen> {
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Categoría',
-        help: 'Se usa para el desglose de costos.',
-        child: DropdownButtonFormField<String>(
+        help:
+            subcategories.isNotEmpty
+                ? 'Esta categoría tiene subcategorías; puedes especificar una abajo o dejarla general.'
+                : 'Se usa para el desglose de costos.',
+        child: DropdownButtonFormField<int>(
           isExpanded: true,
-          initialValue:
-              categories.contains(expenseCategory) ? expenseCategory : null,
+          initialValue: selectedParent?.id,
           items: [
-            for (final category in categories)
-              DropdownMenuItem(value: category, child: Text(category)),
+            for (final node in categoryTree)
+              DropdownMenuItem<int>(
+                value: node.id,
+                child: Text(
+                  node.children.isEmpty
+                      ? node.name
+                      : '${node.name} (${node.children.length} ${node.children.length == 1 ? 'subcategoría' : 'subcategorías'})',
+                ),
+              ),
           ],
           onChanged: (value) {
-            if (value != null) setState(() => expenseCategory = value);
+            if (value == null) return;
+            setState(() {
+              expenseCategoryId = value;
+              expenseSubcategoryId = null;
+            });
           },
           validator:
               (value) =>
                   value == null ? 'Selecciona una categoría de gasto.' : null,
         ),
       ),
+      if (subcategories.isNotEmpty && selectedParent != null) ...[
+        const SizedBox(height: 20),
+        FieldBlock(
+          label: 'Subcategoría (opcional)',
+          help:
+              'Especifica el concepto dentro de ${selectedParent.name} o deja «General».',
+          child: DropdownButtonFormField<int?>(
+            key: ValueKey('expense-sub-${selectedParent.id}'),
+            isExpanded: true,
+            initialValue: expenseSubcategoryId,
+            items: [
+              DropdownMenuItem<int?>(
+                value: null,
+                child: Text('General · ${selectedParent.name}'),
+              ),
+              for (final sub in subcategories)
+                DropdownMenuItem<int?>(value: sub.id, child: Text(sub.name)),
+            ],
+            onChanged:
+                (value) => setState(() => expenseSubcategoryId = value),
+          ),
+        ),
+      ],
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Proveedor',
@@ -2285,16 +2320,15 @@ class _DataFormScreenState extends State<DataFormScreen> {
           );
           break;
         case 'expense':
-          final category = _rowByName(
-            _expenseCategoryRows(store),
-            expenseCategory,
-            'una categoría de gasto',
-          );
+          final targetCategoryId = expenseSubcategoryId ?? expenseCategoryId;
+          if (targetCategoryId == null) {
+            throw const ApiException('Selecciona una categoría de gasto válida.');
+          }
           createdResource = await store.createResource(
             'gastos',
             body: {
               'cicloId': cycleNumericId,
-              'categoriaId': _numericId('${category['id']}', 'categoría'),
+              'categoriaId': targetCategoryId,
               'cantidad': _number(quantityController).toString(),
               'costoUnitario': _number(unitCostController).toString(),
               'impuesto': _number(taxController).toString(),

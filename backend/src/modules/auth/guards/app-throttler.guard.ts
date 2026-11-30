@@ -23,6 +23,8 @@ export interface ThrottlerConfigParams {
   recuperarCorreoTtlMs?: number;
   restablecerIpLimit?: number;
   restablecerIpTtlMs?: number;
+  verificarCodigoIpLimit?: number;
+  verificarCodigoIpTtlMs?: number;
   cambiarUsuarioLimit?: number;
   cambiarUsuarioTtlMs?: number;
   registroSolicitarIpLimit?: number;
@@ -145,6 +147,15 @@ function esRutaRestablecer(context: ExecutionContext): boolean {
   );
 }
 
+function esRutaVerificarCodigo(context: ExecutionContext): boolean {
+  const className = context.getClass()?.name ?? '';
+  const handlerName = context.getHandler()?.name ?? '';
+  return (
+    className === 'AuthController' &&
+    handlerName === 'verificarCodigoRecuperacion'
+  );
+}
+
 function esRutaCambiarContrasena(context: ExecutionContext): boolean {
   const className = context.getClass()?.name ?? '';
   const handlerName = context.getHandler()?.name ?? '';
@@ -228,6 +239,14 @@ export function crearThrottlerOptions(
         limit: params.restablecerIpLimit ?? 10,
         getTracker: (req: Record<string, unknown>) => extraerIpCliente(req),
         skipIf: (ctx: ExecutionContext) => !enabled || !esRutaRestablecer(ctx),
+      },
+      {
+        name: 'verificar-codigo-ip',
+        ttl: params.verificarCodigoIpTtlMs ?? 900_000,
+        limit: params.verificarCodigoIpLimit ?? 15,
+        getTracker: (req: Record<string, unknown>) => extraerIpCliente(req),
+        skipIf: (ctx: ExecutionContext) =>
+          !enabled || !esRutaVerificarCodigo(ctx),
       },
       {
         name: 'cambiar-usuario',

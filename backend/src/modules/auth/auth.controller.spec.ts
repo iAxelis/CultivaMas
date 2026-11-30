@@ -10,6 +10,9 @@ describe('AuthController', () => {
     refresh: jest.fn(),
     logout: jest.fn(),
     me: jest.fn(),
+    solicitarRecuperacion: jest.fn(),
+    verificarCodigoRecuperacion: jest.fn(),
+    restablecerContrasena: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -65,5 +68,40 @@ describe('AuthController', () => {
     const res = await controller.me(1);
     expect(mockAuthService.me).toHaveBeenCalledWith(1);
     expect(res.id).toBe(1);
+  });
+
+  it('debe llamar a authService.solicitarRecuperacion', async () => {
+    mockAuthService.solicitarRecuperacion.mockResolvedValue({
+      mensaje: 'ok',
+    });
+
+    const res = await controller.solicitarRecuperacion(
+      { correo: 'test@correo.com' },
+      '127.0.0.1',
+    );
+    expect(mockAuthService.solicitarRecuperacion).toHaveBeenCalledWith(
+      { correo: 'test@correo.com' },
+      '127.0.0.1',
+    );
+    expect(res.mensaje).toBe('ok');
+  });
+
+  it('debe llamar a authService.verificarCodigoRecuperacion', async () => {
+    mockAuthService.verificarCodigoRecuperacion.mockResolvedValue({
+      valido: true,
+      tokenCambio: 'tok_123',
+      mensaje: 'ok',
+    });
+
+    const res = await controller.verificarCodigoRecuperacion({
+      correo: 'test@correo.com',
+      codigo: '482910',
+    });
+    expect(mockAuthService.verificarCodigoRecuperacion).toHaveBeenCalledWith({
+      correo: 'test@correo.com',
+      codigo: '482910',
+    });
+    expect(res.valido).toBe(true);
+    expect(res.tokenCambio).toBe('tok_123');
   });
 });

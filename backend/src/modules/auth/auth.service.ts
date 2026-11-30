@@ -10,6 +10,8 @@ import { PasswordService } from '../../common/services/password.service';
 import { LoginDto } from './dto/login.dto';
 import { CambiarContrasenaDto } from './dto/cambiar-contrasena.dto';
 import { SolicitarRecuperacionDto } from './dto/solicitar-recuperacion.dto';
+import { VerificarCodigoRecuperacionDto } from './dto/verificar-codigo-recuperacion.dto';
+import { VerificarCodigoResponseDto } from './dto/verificar-codigo-response.dto';
 import { RestablecerContrasenaDto } from './dto/restablecer-contrasena.dto';
 import { MailService } from '../mail/mail.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -17,6 +19,8 @@ import { AuthResponseDto, UsuarioPerfilDto } from './dto/auth-response.dto';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
 import { CodigoError } from '../../common/errors/codigos-error.enum';
 import { DomainError } from '../../common/errors/domain.error';
+
+const MAX_INTENTOS_OTP_RECUPERACION = 5;
 
 const DUMMY_ARGON2ID_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$Y29udHJhc2VuYWR1bW15c2FsdA$K8d3x9m2L5p7Q1v4W6z8B0n2M4k6J8h0G2f4D6s8A0q';
@@ -581,6 +585,28 @@ export class AuthService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
+  private hashOtpRecuperacion(usuarioId: number, codigo: string): string {
+    return crypto
+      .createHash('sha256')
+      .update(`${usuarioId}:otp:${codigo}`)
+      .digest('hex');
+  }
+
+  private compararHashesConstante(hashA: string, hashB: string): boolean {
+    if (
+      hashA.length !== 64 ||
+      hashB.length !== 64 ||
+      !/^[a-f0-9]{64}$/i.test(hashA) ||
+      !/^[a-f0-9]{64}$/i.test(hashB)
+    ) {
+      return false;
+    }
+    return crypto.timingSafeEqual(
+      Buffer.from(hashA, 'hex'),
+      Buffer.from(hashB, 'hex'),
+    );
+  }
+
   /**
    * Cambia la contraseña del usuario autenticado (RN-076 y §3.23.1).
    * Verifica la contraseña actual, actualiza al nuevo hash Argon2id,
@@ -698,18 +724,18 @@ export class AuthService {
   }
 
   /**
-   * Solicita el restablecimiento de contraseña vía correo (RN-040 y §3.23.1).
-   * Genera un token aleatorio criptográfico seguro de 32 bytes (64 caracteres hex)
-   * y guarda su hash SHA-256 en password_reset_token con validez de 15 minutos.
+   * Solicita el restablecimiento de contraseña vía correo con código OTP (RN-040 y §3.23.1).
+   * Genera un código numérico criptográfico de 6 dígitos y guarda su hash SHA-256
+   * ligado al usuario en password_reset_token con validez de 15 minutos.
    * Política estricta de anti-enumeración por tiempo: responde inmediatamente 200 OK idéntico
-   * y despacha toda la lógica de validación, creación de token y envío en segundo plano.
+   * y despacha toda la lógica de validación, creación del OTP y envío en segundo plano.
    */
   solicitarRecuperacion(
     dto: SolicitarRecuperacionDto,
     ip?: string,
   ): Promise<{ mensaje: string }> {
     const MENSAJE_RESPUESTA =
-      'Si el correo electrónico está registrado, recibirá las instrucciones para restablecer su contraseña.';
+      'Si el correo electrónico está registrado, recibirá un código de verificación de 6 dígitos para restablecer su contraseña.';
 
     // B1: Anti-enumeración por tiempo. Responde inmediatamente con mensaje genérico.
     // Toda la lógica restante corre en una tarea diferida registrada para poder esperarla en pruebas.
@@ -756,18 +782,15 @@ export class AuthService {
           return;
         }
 
-        const tokenCrudo = crypto.randomBytes(32).toString('hex');
-        const tokenHash = crypto
-          .createHash('sha256')
-          .update(tokenCrudo)
-          .digest('hex');
+        const codigoOtp = crypto.randomInt(100000, 1000000).toString();
+        const tokenHash = this.hashOtpRecuperacion(usuario.id, codigoOtp);
         const minutosExpiracion = this.configService.get<number>(
           'PASSWORD_RESET_EXPIRES_MINUTES',
           15,
         );
         const expiraEn = new Date(Date.now() + minutosExpiracion * 60 * 1000);
 
-        // En BD revocar tokens previos y crear el nuevo token con reintento acotado ante deadlock (DT-17)
+        // En BD revocar códigos previos y crear el nuevo OTP con reintento acotado ante deadlock (DT-17)
         let tokenRecord:
           { id: number; tokenHash: string; expiraEn: Date } | undefined;
         const maxIntentos = 3;
@@ -790,6 +813,8 @@ export class AuthService {
                   usuarioId: usuario.id,
                   tokenHash,
                   expiraEn,
+                  intentosFallidos: 0,
+                  verificadoEn: null,
                   ipSolicitud: ip,
                 },
               });
@@ -814,19 +839,12 @@ export class AuthService {
           return;
         }
 
-        const baseUrl = this.configService.get<string>(
-          'PASSWORD_RESET_URL',
-          'http://localhost:8080/restablecer-contrasena',
-        );
-        // B7: Enlace con fragmento #token=
-        const enlaceRecuperacion = `${baseUrl}#token=${tokenCrudo}`;
-
         try {
-          await this.mailService.enviarRecuperacionContrasena(
+          await this.mailService.enviarCodigoRecuperacionContrasena(
             usuario.correo,
             usuario.nombre,
-            enlaceRecuperacion,
-            tokenCrudo,
+            codigoOtp,
+            minutosExpiracion,
           );
         } catch {
           try {
@@ -836,15 +854,15 @@ export class AuthService {
             });
           } catch {
             this.logger.error(
-              `Fallo al revocar token tras error en transporte de correo para usuarioId: ${usuario.id}`,
+              `Fallo al revocar código OTP tras error en transporte de correo para usuarioId: ${usuario.id}`,
             );
           }
           this.logger.error(
-            `Fallo al despachar correo de recuperación para usuarioId: ${usuario.id}. Token revocado.`,
+            `Fallo al despachar código OTP de recuperación para usuarioId: ${usuario.id}. Código revocado.`,
           );
         }
       } catch (err: unknown) {
-        // Catch final que registra SOLO el usuarioId (si se conoce) y nombre de clase del error, NUNCA correo, token ni mensaje interno
+        // Catch final que registra SOLO el usuarioId (si se conoce) y nombre de clase del error, NUNCA correo, OTP ni mensaje interno
         const errorClase =
           err instanceof Error ? err.constructor.name : typeof err;
         this.logger.error(
@@ -861,7 +879,143 @@ export class AuthService {
   }
 
   /**
-   * Restablece la contraseña utilizando el token uniuso (§3.23.1).
+   * Valida el código OTP de 6 dígitos enviado por correo (máx 5 intentos fallidos).
+   * Cuando coincide en tiempo constante, invalida el OTP sustituyendo tokenHash
+   * por el hash de un token uniuso temporal de cambio (64 hex chars) y marca verificadoEn.
+   */
+  async verificarCodigoRecuperacion(
+    dto: VerificarCodigoRecuperacionDto,
+  ): Promise<VerificarCodigoResponseDto> {
+    const MENSAJE_CODIGO_INVALIDO =
+      'El código de verificación es inválido, expiró o superó el límite de intentos.';
+    const correoNormalizado = dto.correo.toLowerCase().trim();
+    const codigoLimpio = dto.codigo.trim();
+    const ahora = new Date();
+
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { correo: correoNormalizado },
+      include: {
+        empresa: {
+          select: {
+            id: true,
+            activo: true,
+            deletedAt: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !usuario ||
+      usuario.deletedAt !== null ||
+      !usuario.activo ||
+      !usuario.empresa ||
+      usuario.empresa.deletedAt !== null ||
+      !usuario.empresa.activo
+    ) {
+      throw new DomainError(
+        CodigoError.TOKEN_RECUPERACION_INVALIDO,
+        MENSAJE_CODIGO_INVALIDO,
+        400,
+      );
+    }
+
+    const otpPendiente = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        usuarioId: usuario.id,
+        usadoEn: null,
+        revocadoEn: null,
+        verificadoEn: null,
+        expiraEn: { gt: ahora },
+      },
+      orderBy: { id: 'desc' },
+    });
+
+    if (
+      !otpPendiente ||
+      otpPendiente.intentosFallidos >= MAX_INTENTOS_OTP_RECUPERACION
+    ) {
+      throw new DomainError(
+        CodigoError.TOKEN_RECUPERACION_INVALIDO,
+        MENSAJE_CODIGO_INVALIDO,
+        400,
+      );
+    }
+
+    const hashRecibido = this.hashOtpRecuperacion(usuario.id, codigoLimpio);
+    const esValido = this.compararHashesConstante(
+      hashRecibido,
+      otpPendiente.tokenHash,
+    );
+
+    if (!esValido) {
+      const superoLimite =
+        otpPendiente.intentosFallidos + 1 >= MAX_INTENTOS_OTP_RECUPERACION;
+      await this.prisma.passwordResetToken.updateMany({
+        where: {
+          id: otpPendiente.id,
+          usadoEn: null,
+          revocadoEn: null,
+          verificadoEn: null,
+          intentosFallidos: { lt: MAX_INTENTOS_OTP_RECUPERACION },
+        },
+        data: {
+          intentosFallidos: { increment: 1 },
+          ...(superoLimite ? { revocadoEn: ahora } : {}),
+        },
+      });
+      throw new DomainError(
+        CodigoError.TOKEN_RECUPERACION_INVALIDO,
+        MENSAJE_CODIGO_INVALIDO,
+        400,
+      );
+    }
+
+    const tokenCambio = crypto.randomBytes(32).toString('hex');
+    const tokenCambioHash = this.hashToken(tokenCambio);
+    const expiraEnCambio = new Date(
+      Math.max(
+        otpPendiente.expiraEn.getTime(),
+        ahora.getTime() + 10 * 60 * 1000,
+      ),
+    );
+
+    const verificado = await this.prisma.passwordResetToken.updateMany({
+      where: {
+        id: otpPendiente.id,
+        tokenHash: hashRecibido,
+        usadoEn: null,
+        revocadoEn: null,
+        verificadoEn: null,
+        expiraEn: { gt: ahora },
+        intentosFallidos: { lt: MAX_INTENTOS_OTP_RECUPERACION },
+      },
+      data: {
+        tokenHash: tokenCambioHash,
+        verificadoEn: ahora,
+        expiraEn: expiraEnCambio,
+        intentosFallidos: 0,
+      },
+    });
+
+    if (verificado.count !== 1) {
+      throw new DomainError(
+        CodigoError.TOKEN_RECUPERACION_INVALIDO,
+        MENSAJE_CODIGO_INVALIDO,
+        400,
+      );
+    }
+
+    return {
+      valido: true,
+      tokenCambio,
+      mensaje:
+        'Código verificado correctamente. Ahora puedes definir tu nueva contraseña.',
+    };
+  }
+
+  /**
+   * Restablece la contraseña utilizando el token temporal verificado por OTP (§3.23.1).
    * Consume de manera atómica el token en BD (usadoEn = now()), actualiza
    * la contraseña a su nuevo hash Argon2id, revoca todos los Refresh Tokens
    * e invalida los Access Tokens previos.
@@ -887,6 +1041,7 @@ export class AuthService {
       !tokenExistente ||
       tokenExistente.usadoEn !== null ||
       tokenExistente.revocadoEn !== null ||
+      tokenExistente.verificadoEn === null ||
       tokenExistente.expiraEn <= ahora
     ) {
       throw new DomainError(
@@ -899,12 +1054,13 @@ export class AuthService {
     const nuevoHash = await this.passwordService.hash(dto.nuevaContrasena);
 
     await this.prisma.$transaction(async (tx) => {
-      // Trampa 2: Consumo atómico con updateMany
+      // Trampa 2: Consumo atómico con updateMany exigiendo verificación previa del OTP
       const consumo = await tx.passwordResetToken.updateMany({
         where: {
           tokenHash,
           usadoEn: null,
           revocadoEn: null,
+          verificadoEn: { not: null },
           expiraEn: { gt: ahora },
         },
         data: {

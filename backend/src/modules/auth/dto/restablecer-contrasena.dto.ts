@@ -4,7 +4,8 @@ import { IsNotEmpty, IsString, MinLength } from 'class-validator';
 export class RestablecerContrasenaDto {
   @ApiProperty({
     example: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
-    description: 'Token uniuso de recuperación recibido por correo',
+    description:
+      'Token temporal uniuso emitido tras verificar el código OTP por correo',
   })
   @IsString({ message: 'El token debe ser una cadena de texto' })
   @IsNotEmpty({ message: 'El token es obligatorio' })

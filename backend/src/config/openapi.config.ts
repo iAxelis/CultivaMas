@@ -17,6 +17,7 @@ export const ENDPOINTS_PUBLICOS_OPENAPI = new Set<string>([
   'POST /api/v1/empresas/registro/confirmar',
   'GET /api/v1/adjuntos/descarga',
   'POST /api/v1/auth/contrasena/solicitar-recuperacion',
+  'POST /api/v1/auth/contrasena/verificar-codigo',
   'POST /api/v1/auth/contrasena/restablecer',
 ]);
 

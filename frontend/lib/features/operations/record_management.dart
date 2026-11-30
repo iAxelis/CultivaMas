@@ -13,6 +13,70 @@ import '../../data/api_client.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
 
+class ExpenseCategoryNode {
+  const ExpenseCategoryNode({
+    required this.id,
+    required this.name,
+    required this.children,
+  });
+
+  final int id;
+  final String name;
+  final List<ExpenseCategoryNode> children;
+}
+
+List<ExpenseCategoryNode> buildExpenseCategoryTree(AppStore store) {
+  final nodes = <ExpenseCategoryNode>[];
+  final seenParentIds = <int>{};
+  for (final cat in store.catalogs['expenseCategories'] ?? const []) {
+    final id = int.tryParse('${cat['id'] ?? ''}');
+    if (id == null || !seenParentIds.add(id)) continue;
+    final children = <ExpenseCategoryNode>[];
+    final seenChildIds = <int>{};
+    final rawChildren = cat['subcategorias'];
+    if (rawChildren is List) {
+      for (final sub in rawChildren.whereType<Map>()) {
+        final subId = int.tryParse('${sub['id'] ?? ''}');
+        if (subId != null && seenChildIds.add(subId)) {
+          children.add(
+            ExpenseCategoryNode(
+              id: subId,
+              name: '${sub['nombre'] ?? 'Subcategoría #$subId'}',
+              children: const [],
+            ),
+          );
+        }
+      }
+    }
+    nodes.add(
+      ExpenseCategoryNode(
+        id: id,
+        name: '${cat['nombre'] ?? 'Categoría #$id'}',
+        children: children,
+      ),
+    );
+  }
+  return nodes;
+}
+
+({int? parentId, int? subcategoryId}) splitExpenseCategoryId(
+  List<ExpenseCategoryNode> tree,
+  int? rawCategoryId,
+) {
+  if (rawCategoryId == null) return (parentId: null, subcategoryId: null);
+  for (final parent in tree) {
+    if (parent.id == rawCategoryId) {
+      return (parentId: parent.id, subcategoryId: null);
+    }
+    for (final child in parent.children) {
+      if (child.id == rawCategoryId) {
+        return (parentId: parent.id, subcategoryId: child.id);
+      }
+    }
+  }
+  return (parentId: null, subcategoryId: null);
+}
+
 String resolveExpenseCategoryName(AppStore store, Object? rawCategoryId) {
   final id = rawCategoryId?.toString();
   if (id == null || id.isEmpty) return 'Sin categoría';
@@ -711,31 +775,16 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
     }
 
     if (_isExpense) {
-      final categories = <DropdownMenuItem<int>>[];
-      final seenCategoryIds = <int>{};
-      for (final cat in widget.store.catalogs['expenseCategories'] ?? const []) {
-        final id = int.tryParse('${cat['id'] ?? ''}');
-        final name = '${cat['nombre'] ?? 'Categoría'}';
-        if (id != null && seenCategoryIds.add(id)) {
-          categories.add(
-            DropdownMenuItem<int>(value: id, child: Text(name)),
-          );
-        }
-        final children = cat['subcategorias'];
-        if (children is List) {
-          for (final sub in children.whereType<Map>()) {
-            final subId = int.tryParse('${sub['id'] ?? ''}');
-            if (subId != null && seenCategoryIds.add(subId)) {
-              categories.add(
-                DropdownMenuItem<int>(
-                  value: subId,
-                  child: Text('$name · ${sub['nombre'] ?? 'Subcategoría'}'),
-                ),
-              );
-            }
-          }
+      final categoryTree = buildExpenseCategoryTree(widget.store);
+      final split = splitExpenseCategoryId(categoryTree, _categoryId);
+      ExpenseCategoryNode? selectedParent;
+      for (final node in categoryTree) {
+        if (node.id == split.parentId) {
+          selectedParent = node;
+          break;
         }
       }
+      final subcategories = selectedParent?.children ?? const [];
       final suppliers = <DropdownMenuItem<int?>>[
         const DropdownMenuItem<int?>(
           value: null,
@@ -779,19 +828,56 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
         }
       }
       return [
-        if (categories.isNotEmpty) ...[
+        if (categoryTree.isNotEmpty) ...[
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
-            initialValue: seenCategoryIds.contains(_categoryId)
-                ? _categoryId
-                : null,
+            isExpanded: true,
+            initialValue: selectedParent?.id,
             decoration: const InputDecoration(
               labelText: 'Categoría de gasto',
             ),
-            items: categories,
-            onChanged: _isSaving
-                ? null
-                : (value) => setState(() => _categoryId = value),
+            items: [
+              for (final node in categoryTree)
+                DropdownMenuItem<int>(
+                  value: node.id,
+                  child: Text(
+                    node.children.isEmpty
+                        ? node.name
+                        : '${node.name} (${node.children.length} ${node.children.length == 1 ? 'subcategoría' : 'subcategorías'})',
+                  ),
+                ),
+            ],
+            onChanged:
+                _isSaving
+                    ? null
+                    : (value) => setState(() => _categoryId = value),
+          ),
+        ],
+        if (subcategories.isNotEmpty && selectedParent != null) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int?>(
+            key: ValueKey('edit-expense-sub-${selectedParent.id}'),
+            isExpanded: true,
+            initialValue:
+                subcategories.any((sub) => sub.id == split.subcategoryId)
+                    ? split.subcategoryId
+                    : null,
+            decoration: const InputDecoration(
+              labelText: 'Subcategoría (opcional)',
+            ),
+            items: [
+              DropdownMenuItem<int?>(
+                value: null,
+                child: Text('General · ${selectedParent.name}'),
+              ),
+              for (final sub in subcategories)
+                DropdownMenuItem<int?>(value: sub.id, child: Text(sub.name)),
+            ],
+            onChanged:
+                _isSaving
+                    ? null
+                    : (value) =>
+                        setState(() => _categoryId = value ?? split.parentId),
           ),
         ],
         const SizedBox(height: 12),
