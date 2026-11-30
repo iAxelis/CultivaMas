@@ -72,11 +72,16 @@ export class CiclosService {
       );
     }
 
-    // 3. Validar existencia de la variedad en el catálogo
+    // 3. Validar existencia de la variedad en el catálogo (global o de la empresa)
     const variedad = await this.prisma.variedad.findFirst({
       where: {
         id: dto.variedadId,
         activo: true,
+        OR: [{ empresaId: null }, { empresaId }],
+        cultivo: {
+          activo: true,
+          OR: [{ empresaId: null }, { empresaId }],
+        },
       },
     });
 

@@ -472,4 +472,127 @@ describe('CatalogosService (RN-047, RN-048)', () => {
       );
     });
   });
+
+  describe('Cultivos y Variedades personalizados (Multi-tenant)', () => {
+    beforeEach(() => {
+      mockPrismaService.cultivo.findFirst = jest.fn();
+      mockPrismaService.cultivo.create = jest.fn();
+      mockPrismaService.cultivo.delete = jest.fn();
+      mockPrismaService.variedad.findFirst = jest.fn();
+      mockPrismaService.variedad.findUnique = jest.fn();
+      mockPrismaService.variedad.create = jest.fn();
+      mockPrismaService.variedad.delete = jest.fn();
+      mockPrismaService.variedad.deleteMany = jest.fn();
+      mockPrismaService.cicloProduccion = { count: jest.fn() };
+      mockPrismaService.$transaction = jest.fn((cbOrArray: unknown) => {
+        if (typeof cbOrArray === 'function') {
+          return (cbOrArray as (tx: typeof mockPrismaService) => unknown)(
+            mockPrismaService,
+          );
+        }
+        return Promise.all(cbOrArray as Promise<unknown>[]);
+      });
+    });
+
+    it('crea un cultivo personalizado junto con su variedad inicial en una transacción', async () => {
+      mockPrismaService.cultivo.findFirst.mockResolvedValue(null);
+      mockPrismaService.cultivo.create.mockResolvedValue({
+        id: 10,
+        empresaId: 5,
+        nombre: 'Pepino',
+        nombreCientifico: 'Cucumis sativus',
+        descripcion: 'Pepino de mesa',
+        activo: true,
+      });
+      mockPrismaService.variedad.create.mockResolvedValue({
+        id: 50,
+        empresaId: 5,
+        cultivoId: 10,
+        nombre: 'Poinsett 76',
+        descripcion: 'Pepino de mesa',
+        duracionCicloDias: 70,
+        activo: true,
+      });
+
+      const res = await service.crearCultivo(5, {
+        nombre: 'Pepino',
+        nombreCientifico: 'Cucumis sativus',
+        descripcion: 'Pepino de mesa',
+        variedadInicial: 'Poinsett 76',
+        duracionCicloDias: 70,
+      });
+
+      expect(res.id).toBe(10);
+      expect(res.esPersonalizado).toBe(true);
+      expect(res.variedades).toHaveLength(1);
+      expect(res.variedades?.[0].nombre).toBe('Poinsett 76');
+      expect(res.variedades?.[0].duracionCicloDias).toBe(70);
+    });
+
+    it('rechaza con 409 CONFLICTO si el cultivo ya existe en catálogo global o de la empresa', async () => {
+      mockPrismaService.cultivo.findFirst.mockResolvedValue({
+        id: 1,
+        empresaId: null,
+        nombre: 'Tomate',
+      });
+
+      await expect(
+        service.crearCultivo(5, { nombre: 'Tomate' }),
+      ).rejects.toMatchObject({
+        code: CodigoError.CONFLICTO,
+      });
+    });
+
+    it('crea una variedad personalizada para un cultivo existente', async () => {
+      mockPrismaService.cultivo.findFirst.mockResolvedValue({
+        id: 1,
+        empresaId: null,
+        nombre: 'Tomate',
+        activo: true,
+      });
+      mockPrismaService.variedad.findFirst.mockResolvedValue(null);
+      mockPrismaService.variedad.create.mockResolvedValue({
+        id: 51,
+        empresaId: 5,
+        cultivoId: 1,
+        nombre: 'Río Grande',
+        descripcion: 'Determinado',
+        duracionCicloDias: 110,
+        activo: true,
+      });
+
+      const res = await service.crearVariedad(5, 1, {
+        nombre: 'Río Grande',
+        descripcion: 'Determinado',
+        duracionCicloDias: 110,
+      });
+
+      expect(res.id).toBe(51);
+      expect(res.esPersonalizada).toBe(true);
+      expect(res.nombre).toBe('Río Grande');
+    });
+
+    it('impide eliminar un cultivo global o con ciclos asociados', async () => {
+      mockPrismaService.cultivo.findUnique.mockResolvedValue({
+        id: 1,
+        empresaId: null,
+        nombre: 'Tomate',
+      });
+
+      await expect(service.eliminarCultivo(5, 1)).rejects.toMatchObject({
+        code: CodigoError.PETICION_INVALIDA,
+      });
+
+      mockPrismaService.cultivo.findUnique.mockResolvedValue({
+        id: 10,
+        empresaId: 5,
+        nombre: 'Pepino',
+      });
+      mockPrismaService.cicloProduccion.count.mockResolvedValue(2);
+
+      await expect(service.eliminarCultivo(5, 10)).rejects.toMatchObject({
+        code: CodigoError.CONFLICTO,
+      });
+    });
+  });
 });

@@ -8,7 +8,11 @@ describe('CatalogosController', () => {
 
   const mockCatalogosService = {
     obtenerCultivos: jest.fn(),
+    crearCultivo: jest.fn(),
+    eliminarCultivo: jest.fn(),
     obtenerVariedades: jest.fn(),
+    crearVariedad: jest.fn(),
+    eliminarVariedad: jest.fn(),
     obtenerTiposSuelo: jest.fn(),
     obtenerUnidadesMedida: jest.fn(),
     obtenerTiposActividad: jest.fn(),
@@ -39,21 +43,67 @@ describe('CatalogosController', () => {
     mockCatalogosService.obtenerCultivos.mockResolvedValue([
       { id: 1, nombre: 'Tomate' },
     ]);
-    const res = await controller.obtenerCultivos(true);
-    expect(mockCatalogosService.obtenerCultivos).toHaveBeenCalledWith(true);
+    const res = await controller.obtenerCultivos(true, 5);
+    expect(mockCatalogosService.obtenerCultivos).toHaveBeenCalledWith(true, 5);
     expect(res).toHaveLength(1);
+  });
+
+  it('debe delegar crearCultivo y eliminarCultivo', async () => {
+    mockCatalogosService.crearCultivo.mockResolvedValue({
+      id: 10,
+      nombre: 'Pepino',
+      esPersonalizado: true,
+    });
+    const creado = await controller.crearCultivo(5, {
+      nombre: 'Pepino',
+      variedadInicial: 'Poinsett 76',
+      duracionCicloDias: 70,
+    });
+    expect(mockCatalogosService.crearCultivo).toHaveBeenCalledWith(5, {
+      nombre: 'Pepino',
+      variedadInicial: 'Poinsett 76',
+      duracionCicloDias: 70,
+    });
+    expect(creado.id).toBe(10);
+
+    mockCatalogosService.eliminarCultivo.mockResolvedValue(undefined);
+    await controller.eliminarCultivo(5, 10);
+    expect(mockCatalogosService.eliminarCultivo).toHaveBeenCalledWith(5, 10);
   });
 
   it('debe delegar obtenerVariedadesPorCultivo', async () => {
     mockCatalogosService.obtenerVariedades.mockResolvedValue([
       { id: 1, nombre: 'Saladette' },
     ]);
-    const res = await controller.obtenerVariedadesPorCultivo(1, true);
+    const res = await controller.obtenerVariedadesPorCultivo(1, true, 5);
     expect(mockCatalogosService.obtenerVariedades).toHaveBeenCalledWith(
       1,
       true,
+      5,
     );
     expect(res).toHaveLength(1);
+  });
+
+  it('debe delegar crearVariedad y eliminarVariedad', async () => {
+    mockCatalogosService.crearVariedad.mockResolvedValue({
+      id: 51,
+      cultivoId: 1,
+      nombre: 'Río Grande',
+      esPersonalizada: true,
+    });
+    const creada = await controller.crearVariedad(5, 1, {
+      nombre: 'Río Grande',
+      duracionCicloDias: 110,
+    });
+    expect(mockCatalogosService.crearVariedad).toHaveBeenCalledWith(5, 1, {
+      nombre: 'Río Grande',
+      duracionCicloDias: 110,
+    });
+    expect(creada.id).toBe(51);
+
+    mockCatalogosService.eliminarVariedad.mockResolvedValue(undefined);
+    await controller.eliminarVariedad(5, 51);
+    expect(mockCatalogosService.eliminarVariedad).toHaveBeenCalledWith(5, 51);
   });
 
   it('debe delegar obtenerTiposSuelo', async () => {

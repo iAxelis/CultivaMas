@@ -208,7 +208,11 @@ class AppStore extends ChangeNotifier {
       },
       'usuarios' => <String>{if (isAdmin) 'users', if (isAdmin) 'audit'},
       'empresas' => <String>{if (isAdmin) '__company__', if (isAdmin) 'audit'},
-      'catalogos' => <String>{'expenseCategories', if (isAdmin) 'audit'},
+      'catalogos' => <String>{
+        'expenseCategories',
+        'crops',
+        if (isAdmin) 'audit',
+      },
       'predios' => <String>{
         'properties',
         'parcels',
@@ -253,7 +257,7 @@ class AppStore extends ChangeNotifier {
       await loadWorkspace();
       return;
     }
-    await _fetchWorkspaceKeys(keys, loadVarieties: false);
+    await _fetchWorkspaceKeys(keys, loadVarieties: keys.contains('crops'));
   }
 
   Future<void> _fetchWorkspaceKeys(
@@ -1358,7 +1362,13 @@ class AppStore extends ChangeNotifier {
   bool canAccess(String module) {
     if (role == UserRole.admin) return true;
     if (role == UserRole.capturista) {
-      return const {'predios', 'categorias', 'perfil', 'ayuda'}.contains(module);
+      return const {
+        'predios',
+        'categorias',
+        'cultivos',
+        'perfil',
+        'ayuda',
+      }.contains(module);
     }
     return !const {'usuarios', 'empresa', 'auditoria'}.contains(module);
   }

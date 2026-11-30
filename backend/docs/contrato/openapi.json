@@ -1825,6 +1825,39 @@
         ],
         "type": "object"
       },
+      "CreateCultivoDto": {
+        "properties": {
+          "descripcion": {
+            "description": "Descripción agronómica (opcional)",
+            "example": "Hortaliza de ciclo corto para consumo en fresco",
+            "type": "string"
+          },
+          "duracionCicloDias": {
+            "description": "Duración estimada del ciclo en días para la variedad inicial",
+            "example": 75,
+            "type": "number"
+          },
+          "nombre": {
+            "description": "Nombre comercial del cultivo (2 a 100 caracteres)",
+            "example": "Pepino",
+            "type": "string"
+          },
+          "nombreCientifico": {
+            "description": "Nombre científico botánico (opcional)",
+            "example": "Cucumis sativus",
+            "type": "string"
+          },
+          "variedadInicial": {
+            "description": "Nombre de la variedad inicial para dejar el cultivo listo para sembrar en un ciclo (opcional)",
+            "example": "Poinsett 76",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre"
+        ],
+        "type": "object"
+      },
       "CreateDetalleVentaDto": {
         "properties": {
           "calidad": {
@@ -2212,6 +2245,29 @@
         ],
         "type": "object"
       },
+      "CreateVariedadDto": {
+        "properties": {
+          "descripcion": {
+            "description": "Descripción o notas de la variedad (opcional)",
+            "example": "Variedad resistente de fruto uniforme",
+            "type": "string"
+          },
+          "duracionCicloDias": {
+            "description": "Duración estimada del ciclo en días (opcional)",
+            "example": 75,
+            "type": "number"
+          },
+          "nombre": {
+            "description": "Nombre de la variedad agrícola (2 a 100 caracteres)",
+            "example": "Poinsett 76",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre"
+        ],
+        "type": "object"
+      },
       "CreateVentaDto": {
         "properties": {
           "cicloId": {
@@ -2416,6 +2472,17 @@
             "nullable": true,
             "type": "string"
           },
+          "empresaId": {
+            "description": "ID de la empresa propietaria (null si es un cultivo global del sistema)",
+            "example": 1,
+            "nullable": true,
+            "type": "number"
+          },
+          "esPersonalizado": {
+            "description": "Indica si el cultivo fue creado por la empresa autenticada",
+            "example": false,
+            "type": "boolean"
+          },
           "id": {
             "description": "ID del cultivo",
             "example": 1,
@@ -2431,6 +2498,13 @@
             "example": "Solanum lycopersicum",
             "nullable": true,
             "type": "string"
+          },
+          "variedades": {
+            "description": "Variedades activas visibles para la empresa en este cultivo",
+            "items": {
+              "$ref": "#/components/schemas/VariedadResponseDto"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4911,6 +4985,17 @@
             "example": 90,
             "nullable": true,
             "type": "number"
+          },
+          "empresaId": {
+            "description": "ID de la empresa propietaria (null si es variedad global del sistema)",
+            "example": 1,
+            "nullable": true,
+            "type": "number"
+          },
+          "esPersonalizada": {
+            "description": "Indica si la variedad fue creada por la empresa autenticada",
+            "example": false,
+            "type": "boolean"
           },
           "id": {
             "description": "ID de la variedad",
@@ -7789,7 +7874,214 @@
             "JWT-auth": []
           }
         ],
-        "summary": "Consultar catálogo de cultivos agrícolas",
+        "summary": "Consultar catálogo de cultivos agrícolas (globales + propios de la empresa)",
+        "tags": [
+          "Catálogos"
+        ]
+      },
+      "post": {
+        "operationId": "CatalogosController_crearCultivo",
+        "parameters": [
+          {
+            "description": "Versión semántica del cliente móvil (MAYOR.MENOR.PARCHE). Si es menor a MIN_APP_VERSION responde 426 VERSION_APP_OBSOLETA.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "example": "1.0.0",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCultivoDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CultivoResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Petición inválida o error de validación (PETICION_INVALIDA / VERSION_APP_INVALIDA)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "No autenticado, token expirado o empresa inactiva (NO_AUTENTICADO)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Permiso denegado o suscripción inactiva en escritura (PERMISO_DENEGADO / SUSCRIPCION_INACTIVA)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Cultivo duplicado"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Versión de la aplicación cliente obsoleta (VERSION_APP_OBSOLETA)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Límite de peticiones excedido (DEMASIADAS_PETICIONES)"
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Crear cultivo personalizado de la empresa (opcionalmente con variedad inicial)",
+        "tags": [
+          "Catálogos"
+        ]
+      }
+    },
+    "/api/v1/catalogos/cultivos/{id}": {
+      "delete": {
+        "operationId": "CatalogosController_eliminarCultivo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Versión semántica del cliente móvil (MAYOR.MENOR.PARCHE). Si es menor a MIN_APP_VERSION responde 426 VERSION_APP_OBSOLETA.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "example": "1.0.0",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cultivo eliminado"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Es global o tiene ciclos asociados"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "No autenticado, token expirado o empresa inactiva (NO_AUTENTICADO)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Permiso denegado o suscripción inactiva en escritura (PERMISO_DENEGADO / SUSCRIPCION_INACTIVA)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Cultivo no encontrado"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Versión de la aplicación cliente obsoleta (VERSION_APP_OBSOLETA)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Límite de peticiones excedido (DEMASIADAS_PETICIONES)"
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Eliminar cultivo personalizado de la empresa",
         "tags": [
           "Catálogos"
         ]
@@ -7907,7 +8199,132 @@
             "JWT-auth": []
           }
         ],
-        "summary": "Consultar variedades asociadas a un cultivo específico",
+        "summary": "Consultar variedades asociadas a un cultivo específico (globales + propias de la empresa)",
+        "tags": [
+          "Catálogos"
+        ]
+      },
+      "post": {
+        "operationId": "CatalogosController_crearVariedad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Versión semántica del cliente móvil (MAYOR.MENOR.PARCHE). Si es menor a MIN_APP_VERSION responde 426 VERSION_APP_OBSOLETA.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "example": "1.0.0",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVariedadDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariedadResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Petición inválida o error de validación (PETICION_INVALIDA / VERSION_APP_INVALIDA)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "No autenticado, token expirado o empresa inactiva (NO_AUTENTICADO)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Permiso denegado o suscripción inactiva en escritura (PERMISO_DENEGADO / SUSCRIPCION_INACTIVA)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Cultivo no encontrado"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Variedad duplicada"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Versión de la aplicación cliente obsoleta (VERSION_APP_OBSOLETA)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Límite de peticiones excedido (DEMASIADAS_PETICIONES)"
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Crear variedad personalizada para un cultivo de la empresa",
         "tags": [
           "Catálogos"
         ]
@@ -8309,6 +8726,106 @@
           }
         ],
         "summary": "Consultar catálogo de unidades de medida (filtrable por tipo: PESO, VOLUMEN, AREA, TIEMPO, CONTEO)",
+        "tags": [
+          "Catálogos"
+        ]
+      }
+    },
+    "/api/v1/catalogos/variedades/{id}": {
+      "delete": {
+        "operationId": "CatalogosController_eliminarVariedad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Versión semántica del cliente móvil (MAYOR.MENOR.PARCHE). Si es menor a MIN_APP_VERSION responde 426 VERSION_APP_OBSOLETA.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "example": "1.0.0",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Variedad eliminada"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Es global o tiene ciclos asociados"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "No autenticado, token expirado o empresa inactiva (NO_AUTENTICADO)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Permiso denegado o suscripción inactiva en escritura (PERMISO_DENEGADO / SUSCRIPCION_INACTIVA)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Variedad no encontrada"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Versión de la aplicación cliente obsoleta (VERSION_APP_OBSOLETA)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            },
+            "description": "Límite de peticiones excedido (DEMASIADAS_PETICIONES)"
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Eliminar variedad personalizada de la empresa",
         "tags": [
           "Catálogos"
         ]

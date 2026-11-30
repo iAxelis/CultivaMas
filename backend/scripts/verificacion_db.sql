@@ -6,9 +6,9 @@
 -- Los datos de prueba viven dentro de una transacción que termina en ROLLBACK:
 -- no queda ningún dato persistido en la base. Si la ejecución se interrumpe: ROLLBACK;
 --
--- DELTAS JUSTIFICADOS HITO 11A / 11C / 11E:
+-- DELTAS JUSTIFICADOS HITO 11A / 11C / 11E / CULTIVOS MULTIEMPRESA:
 --   - Tablas base: 27 (docx) -> 29 (+refresh_token, +password_reset_token)
---   - Llaves foráneas: 48 (docx) -> 50 (+refresh_token -> usuario, +password_reset_token -> usuario)
+--   - Llaves foráneas: 48 (docx) -> 52 (+refresh_token -> usuario, +password_reset_token -> usuario, +cultivo -> empresa, +variedad -> empresa)
 --   - FK ON DELETE CASCADE: 3 (docx) -> 5 (+refresh_token.usuarioId, +password_reset_token.usuarioId)
 -- =====================================================================
 
@@ -53,7 +53,7 @@ UNION ALL SELECT 'Tablas (sin _prisma_migrations)', 29, COUNT(*) FROM informatio
  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME <> '_prisma_migrations'
 UNION ALL SELECT 'Vistas', 5, COUNT(*) FROM information_schema.VIEWS
  WHERE TABLE_SCHEMA = DATABASE()
-UNION ALL SELECT 'Llaves foráneas', 50, COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+UNION ALL SELECT 'Llaves foráneas', 52, COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
  WHERE CONSTRAINT_SCHEMA = DATABASE()
 UNION ALL SELECT 'FK con ON UPDATE RESTRICT (3 relaciones, 3.12)', 3, COUNT(*)
  FROM information_schema.REFERENTIAL_CONSTRAINTS

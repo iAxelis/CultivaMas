@@ -332,38 +332,51 @@ async function main() {
   }
   console.log('✓ Categorías de gasto sembradas');
 
-  // 9. Cultivo y Variedad iniciales
-  const cultivo = await prisma.cultivo.upsert({
-    where: { nombre: 'Tomate' },
-    update: {
-      activo: true,
-      descripcion: 'Cultivo hortícola de fruto, de ciclo anual.',
-    },
-    create: {
-      nombre: 'Tomate',
-      nombreCientifico: 'Solanum lycopersicum',
-      descripcion: 'Cultivo hortícola de fruto, de ciclo anual.',
-      activo: true,
-    },
+  // 9. Cultivo y Variedad iniciales (globales: empresaId = null)
+  let cultivo = await prisma.cultivo.findFirst({
+    where: { nombre: 'Tomate', empresaId: null },
   });
+  if (cultivo) {
+    cultivo = await prisma.cultivo.update({
+      where: { id: cultivo.id },
+      data: {
+        activo: true,
+        descripcion: 'Cultivo hortícola de fruto, de ciclo anual.',
+      },
+    });
+  } else {
+    cultivo = await prisma.cultivo.create({
+      data: {
+        empresaId: null,
+        nombre: 'Tomate',
+        nombreCientifico: 'Solanum lycopersicum',
+        descripcion: 'Cultivo hortícola de fruto, de ciclo anual.',
+        activo: true,
+      },
+    });
+  }
 
-  await prisma.variedad.upsert({
-    where: {
-      cultivoId_nombre: {
+  const variedadExistente = await prisma.variedad.findFirst({
+    where: { cultivoId: cultivo.id, nombre: 'Saladette', empresaId: null },
+  });
+  if (variedadExistente) {
+    await prisma.variedad.update({
+      where: { id: variedadExistente.id },
+      data: { activo: true },
+    });
+  } else {
+    await prisma.variedad.create({
+      data: {
+        empresaId: null,
         cultivoId: cultivo.id,
         nombre: 'Saladette',
+        descripcion:
+          'Variedad de tomate Saladette para consumo en fresco e industria',
+        duracionCicloDias: 120,
+        activo: true,
       },
-    },
-    update: { activo: true },
-    create: {
-      cultivoId: cultivo.id,
-      nombre: 'Saladette',
-      descripcion:
-        'Variedad de tomate Saladette para consumo en fresco e industria',
-      duracionCicloDias: 120,
-      activo: true,
-    },
-  });
+    });
+  }
   console.log('✓ Catálogo inicial de cultivos sembrado');
 
   console.log('¡Sembrado completado con éxito!');

@@ -2,8 +2,14 @@ import { Injectable, HttpStatus } from '@nestjs/common';
 import { AccionAuditoria, TipoUnidad } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../prisma/audit.service';
-import { CultivoResponseDto } from './dto/cultivo-response.dto';
-import { VariedadResponseDto } from './dto/variedad-response.dto';
+import {
+  CreateCultivoDto,
+  CultivoResponseDto,
+} from './dto/cultivo-response.dto';
+import {
+  CreateVariedadDto,
+  VariedadResponseDto,
+} from './dto/variedad-response.dto';
 import { TipoSueloResponseDto } from './dto/tipo-suelo-response.dto';
 import { UnidadMedidaResponseDto } from './dto/unidad-medida-response.dto';
 import { TipoActividadResponseDto } from './dto/tipo-actividad-response.dto';
@@ -63,45 +69,368 @@ export class CatalogosService {
   }
 
   /**
-   * Catálogo de Cultivos agrícolas globales del sistema.
+   * Limpia las entradas de caché asociadas a cultivos y variedades.
    */
-  async obtenerCultivos(activo?: boolean): Promise<CultivoResponseDto[]> {
-    return this.cachedQuery(`cultivos:${String(activo)}`, () =>
-      this.prisma.cultivo.findMany({
-        where: {
-          ...(activo !== undefined ? { activo } : {}),
-        },
-        orderBy: { nombre: 'asc' },
-      }),
-    );
+  private invalidarCacheCultivos(): void {
+    for (const key of this.cache.keys()) {
+      if (key.startsWith('cultivos:') || key.startsWith('variedades:')) {
+        this.cache.delete(key);
+      }
+    }
   }
 
   /**
-   * Catálogo de Variedades por cultivo o generales.
+   * Catálogo de Cultivos agrícolas (globales del sistema + propios de la empresa).
+   */
+  async obtenerCultivos(
+    activo?: boolean,
+    empresaId?: number,
+  ): Promise<CultivoResponseDto[]> {
+    const cacheKey =
+      empresaId !== undefined
+        ? `cultivos:${empresaId}:${String(activo)}`
+        : `cultivos:${String(activo)}`;
+    return this.cachedQuery(cacheKey, async () => {
+      const cultivos = await this.prisma.cultivo.findMany({
+        where: {
+          ...(activo !== undefined ? { activo } : {}),
+          ...(empresaId !== undefined
+            ? { OR: [{ empresaId: null }, { empresaId }] }
+            : {}),
+        },
+        ...(empresaId !== undefined
+          ? {
+              include: {
+                variedades: {
+                  where: {
+                    ...(activo !== undefined ? { activo } : { activo: true }),
+                    OR: [{ empresaId: null }, { empresaId }],
+                  },
+                  orderBy: { nombre: 'asc' },
+                },
+              },
+            }
+          : {}),
+        orderBy: { nombre: 'asc' },
+      });
+
+      if (empresaId === undefined) {
+        return cultivos;
+      }
+
+      return cultivos.map((c) => {
+        const rawVars = (
+          c as unknown as {
+            variedades?: Array<{
+              id: number;
+              empresaId?: number | null;
+              cultivoId: number;
+              nombre: string;
+              descripcion: string | null;
+              duracionCicloDias: number | null;
+              activo: boolean;
+            }>;
+          }
+        ).variedades;
+
+        return {
+          id: c.id,
+          empresaId: c.empresaId ?? null,
+          esPersonalizado: (c.empresaId ?? null) !== null,
+          nombre: c.nombre,
+          nombreCientifico: c.nombreCientifico,
+          descripcion: c.descripcion,
+          activo: c.activo,
+          ...(rawVars
+            ? {
+                variedades: rawVars.map((v) => ({
+                  id: v.id,
+                  empresaId: v.empresaId ?? null,
+                  esPersonalizada: (v.empresaId ?? null) !== null,
+                  cultivoId: v.cultivoId,
+                  nombre: v.nombre,
+                  descripcion: v.descripcion,
+                  duracionCicloDias: v.duracionCicloDias,
+                  activo: v.activo,
+                })),
+              }
+            : {}),
+        };
+      });
+    });
+  }
+
+  /**
+   * Catálogo de Variedades por cultivo o generales (globales + propias de la empresa).
    */
   async obtenerVariedades(
     cultivoId?: number,
     activo?: boolean,
+    empresaId?: number,
   ): Promise<VariedadResponseDto[]> {
-    return this.cachedQuery(
-      `variedades:${cultivoId ?? 'all'}:${String(activo)}`,
-      async () => {
-        if (cultivoId) {
-          const cultivo = await this.prisma.cultivo.findUnique({
-            where: { id: cultivoId },
-          });
-          EntityValidationUtil.assertExists(cultivo, 'Cultivo no encontrado');
-        }
-
-        return this.prisma.variedad.findMany({
-          where: {
-            ...(cultivoId ? { cultivoId } : {}),
-            ...(activo !== undefined ? { activo } : {}),
-          },
-          orderBy: { nombre: 'asc' },
+    const cacheKey =
+      empresaId !== undefined
+        ? `variedades:${empresaId}:${cultivoId ?? 'all'}:${String(activo)}`
+        : `variedades:${cultivoId ?? 'all'}:${String(activo)}`;
+    return this.cachedQuery(cacheKey, async () => {
+      if (cultivoId) {
+        const cultivo = await this.prisma.cultivo.findUnique({
+          where: { id: cultivoId },
         });
+        const visible =
+          cultivo &&
+          (empresaId === undefined ||
+            (cultivo.empresaId ?? null) === null ||
+            cultivo.empresaId === empresaId);
+        EntityValidationUtil.assertExists(
+          visible ? cultivo : null,
+          'Cultivo no encontrado',
+        );
+      }
+
+      const variedades = await this.prisma.variedad.findMany({
+        where: {
+          ...(cultivoId ? { cultivoId } : {}),
+          ...(activo !== undefined ? { activo } : {}),
+          ...(empresaId !== undefined
+            ? { OR: [{ empresaId: null }, { empresaId }] }
+            : {}),
+        },
+        orderBy: { nombre: 'asc' },
+      });
+
+      if (empresaId === undefined) {
+        return variedades;
+      }
+
+      return variedades.map((v) => ({
+        id: v.id,
+        empresaId: v.empresaId ?? null,
+        esPersonalizada: (v.empresaId ?? null) !== null,
+        cultivoId: v.cultivoId,
+        nombre: v.nombre,
+        descripcion: v.descripcion,
+        duracionCicloDias: v.duracionCicloDias,
+        activo: v.activo,
+      }));
+    });
+  }
+
+  /**
+   * Crea un cultivo personalizado para la empresa autenticada.
+   * Si se proporciona `variedadInicial`, crea la variedad inicial en la misma operación.
+   */
+  async crearCultivo(
+    empresaId: number,
+    dto: CreateCultivoDto,
+  ): Promise<CultivoResponseDto> {
+    const nombreNorm = dto.nombre.trim();
+    const existente = await this.prisma.cultivo.findFirst({
+      where: {
+        nombre: nombreNorm,
+        OR: [{ empresaId: null }, { empresaId }],
       },
-    );
+    });
+
+    if (existente) {
+      throw new DomainError(
+        CodigoError.CONFLICTO,
+        `Ya existe el cultivo "${nombreNorm}" en el catálogo.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const creado = await this.prisma.$transaction(async (tx) => {
+      const cultivo = await tx.cultivo.create({
+        data: {
+          empresaId,
+          nombre: nombreNorm,
+          nombreCientifico: dto.nombreCientifico?.trim() || null,
+          descripcion: dto.descripcion?.trim() || null,
+          activo: true,
+        },
+      });
+
+      const variedadesCreadas: VariedadResponseDto[] = [];
+      const varNombre = dto.variedadInicial?.trim();
+      if (varNombre) {
+        const variedad = await tx.variedad.create({
+          data: {
+            empresaId,
+            cultivoId: cultivo.id,
+            nombre: varNombre,
+            descripcion: dto.descripcion?.trim() || null,
+            duracionCicloDias: dto.duracionCicloDias ?? null,
+            activo: true,
+          },
+        });
+        variedadesCreadas.push({
+          id: variedad.id,
+          empresaId: variedad.empresaId,
+          esPersonalizada: true,
+          cultivoId: variedad.cultivoId,
+          nombre: variedad.nombre,
+          descripcion: variedad.descripcion,
+          duracionCicloDias: variedad.duracionCicloDias,
+          activo: variedad.activo,
+        });
+      }
+
+      return {
+        id: cultivo.id,
+        empresaId: cultivo.empresaId,
+        esPersonalizado: true,
+        nombre: cultivo.nombre,
+        nombreCientifico: cultivo.nombreCientifico,
+        descripcion: cultivo.descripcion,
+        activo: cultivo.activo,
+        variedades: variedadesCreadas,
+      };
+    });
+
+    this.invalidarCacheCultivos();
+    return creado;
+  }
+
+  /**
+   * Crea una variedad personalizada para un cultivo (global o propio de la empresa).
+   */
+  async crearVariedad(
+    empresaId: number,
+    cultivoId: number,
+    dto: CreateVariedadDto,
+  ): Promise<VariedadResponseDto> {
+    const cultivo = await this.prisma.cultivo.findFirst({
+      where: {
+        id: cultivoId,
+        activo: true,
+        OR: [{ empresaId: null }, { empresaId }],
+      },
+    });
+    EntityValidationUtil.assertExists(cultivo, 'Cultivo no encontrado');
+
+    const nombreNorm = dto.nombre.trim();
+    const existente = await this.prisma.variedad.findFirst({
+      where: {
+        cultivoId,
+        nombre: nombreNorm,
+        OR: [{ empresaId: null }, { empresaId }],
+      },
+    });
+
+    if (existente) {
+      throw new DomainError(
+        CodigoError.CONFLICTO,
+        `Ya existe la variedad "${nombreNorm}" para este cultivo.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const creada = await this.prisma.variedad.create({
+      data: {
+        empresaId,
+        cultivoId,
+        nombre: nombreNorm,
+        descripcion: dto.descripcion?.trim() || null,
+        duracionCicloDias: dto.duracionCicloDias ?? null,
+        activo: true,
+      },
+    });
+
+    this.invalidarCacheCultivos();
+    return {
+      id: creada.id,
+      empresaId: creada.empresaId,
+      esPersonalizada: true,
+      cultivoId: creada.cultivoId,
+      nombre: creada.nombre,
+      descripcion: creada.descripcion,
+      duracionCicloDias: creada.duracionCicloDias,
+      activo: creada.activo,
+    };
+  }
+
+  /**
+   * Elimina un cultivo personalizado de la empresa si no tiene variedades usadas en ciclos.
+   */
+  async eliminarCultivo(empresaId: number, id: number): Promise<void> {
+    const cultivo = await this.prisma.cultivo.findUnique({
+      where: { id },
+    });
+    EntityValidationUtil.assertExists(cultivo, 'Cultivo no encontrado');
+
+    if (cultivo.empresaId === null) {
+      throw new DomainError(
+        CodigoError.PETICION_INVALIDA,
+        'No se pueden eliminar los cultivos globales del sistema.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (cultivo.empresaId !== empresaId) {
+      EntityValidationUtil.assertExists(null, 'Cultivo no encontrado');
+    }
+
+    const ciclosAsociados = await this.prisma.cicloProduccion.count({
+      where: {
+        variedad: { cultivoId: id },
+      },
+    });
+    if (ciclosAsociados > 0) {
+      throw new DomainError(
+        CodigoError.CONFLICTO,
+        'No se puede eliminar un cultivo que ya tiene ciclos registrados.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.variedad.deleteMany({
+        where: { cultivoId: id, empresaId },
+      }),
+      this.prisma.cultivo.delete({
+        where: { id },
+      }),
+    ]);
+
+    this.invalidarCacheCultivos();
+  }
+
+  /**
+   * Elimina una variedad personalizada de la empresa si no está asociada a ciclos.
+   */
+  async eliminarVariedad(empresaId: number, id: number): Promise<void> {
+    const variedad = await this.prisma.variedad.findUnique({
+      where: { id },
+    });
+    EntityValidationUtil.assertExists(variedad, 'Variedad no encontrada');
+
+    if (variedad.empresaId === null) {
+      throw new DomainError(
+        CodigoError.PETICION_INVALIDA,
+        'No se pueden eliminar las variedades globales del sistema.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (variedad.empresaId !== empresaId) {
+      EntityValidationUtil.assertExists(null, 'Variedad no encontrada');
+    }
+
+    const ciclosAsociados = await this.prisma.cicloProduccion.count({
+      where: { variedadId: id },
+    });
+    if (ciclosAsociados > 0) {
+      throw new DomainError(
+        CodigoError.CONFLICTO,
+        'No se puede eliminar una variedad que ya tiene ciclos registrados.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await this.prisma.variedad.delete({
+      where: { id },
+    });
+
+    this.invalidarCacheCultivos();
   }
 
   /**

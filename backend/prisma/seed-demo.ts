@@ -93,87 +93,100 @@ async function cleanOperationalTables(prisma: PrismaClient): Promise<void> {
   }
 }
 
-async function upsertExtraCrops(prisma: PrismaClient) {
-  const tomate = await prisma.cultivo.findUniqueOrThrow({
-    where: { nombre: 'Tomate' },
+async function ensureGlobalCropAndVariety(
+  prisma: PrismaClient,
+  crop: { nombre: string; nombreCientifico: string; descripcion: string },
+  variety: { nombre: string; descripcion: string; duracionCicloDias: number },
+) {
+  let c = await prisma.cultivo.findFirst({
+    where: { nombre: crop.nombre, empresaId: null },
   });
-  const saladette = await prisma.variedad.findUniqueOrThrow({
-    where: {
-      cultivoId_nombre: { cultivoId: tomate.id, nombre: 'Saladette' },
-    },
+  if (c) {
+    c = await prisma.cultivo.update({
+      where: { id: c.id },
+      data: { activo: true },
+    });
+  } else {
+    c = await prisma.cultivo.create({
+      data: {
+        empresaId: null,
+        nombre: crop.nombre,
+        nombreCientifico: crop.nombreCientifico,
+        descripcion: crop.descripcion,
+        activo: true,
+      },
+    });
+  }
+
+  let v = await prisma.variedad.findFirst({
+    where: { cultivoId: c.id, nombre: variety.nombre, empresaId: null },
+  });
+  if (v) {
+    v = await prisma.variedad.update({
+      where: { id: v.id },
+      data: { activo: true },
+    });
+  } else {
+    v = await prisma.variedad.create({
+      data: {
+        empresaId: null,
+        cultivoId: c.id,
+        nombre: variety.nombre,
+        descripcion: variety.descripcion,
+        duracionCicloDias: variety.duracionCicloDias,
+        activo: true,
+      },
+    });
+  }
+  return v;
+}
+
+async function upsertExtraCrops(prisma: PrismaClient) {
+  const saladette = await prisma.variedad.findFirstOrThrow({
+    where: { nombre: 'Saladette', empresaId: null },
   });
 
-  const chile = await prisma.cultivo.upsert({
-    where: { nombre: 'Chile Jalapeño' },
-    update: { activo: true },
-    create: {
+  const donBenito = await ensureGlobalCropAndVariety(
+    prisma,
+    {
       nombre: 'Chile Jalapeño',
       nombreCientifico: 'Capsicum annuum',
       descripcion: 'Hortaliza de alta demanda en mercado nacional e industria',
-      activo: true,
     },
-  });
-  const donBenito = await prisma.variedad.upsert({
-    where: {
-      cultivoId_nombre: { cultivoId: chile.id, nombre: 'Don Benito' },
-    },
-    update: { activo: true },
-    create: {
-      cultivoId: chile.id,
+    {
       nombre: 'Don Benito',
       descripcion: 'Variedad vigorosa de fruto grande y pared gruesa',
       duracionCicloDias: 95,
-      activo: true,
     },
-  });
+  );
 
-  const maiz = await prisma.cultivo.upsert({
-    where: { nombre: 'Maíz Blanco' },
-    update: { activo: true },
-    create: {
+  const criollo = await ensureGlobalCropAndVariety(
+    prisma,
+    {
       nombre: 'Maíz Blanco',
       nombreCientifico: 'Zea mays',
       descripcion: 'Grano básico para consumo regional y forraje',
-      activo: true,
     },
-  });
-  const criollo = await prisma.variedad.upsert({
-    where: {
-      cultivoId_nombre: { cultivoId: maiz.id, nombre: 'Criollo Valles Centrales' },
-    },
-    update: { activo: true },
-    create: {
-      cultivoId: maiz.id,
+    {
       nombre: 'Criollo Valles Centrales',
       descripcion: 'Variedad adaptada a valles altos de temporal y riego auxiliar',
       duracionCicloDias: 135,
-      activo: true,
     },
-  });
+  );
 
-  const aguacate = await prisma.cultivo.upsert({
-    where: { nombre: 'Aguacate' },
-    update: { activo: true },
-    create: {
+  const hass = await ensureGlobalCropAndVariety(
+    prisma,
+    {
       nombre: 'Aguacate',
       nombreCientifico: 'Persea americana',
       descripcion: 'Frutal perenne orientado a mercado nacional y exportación',
-      activo: true,
     },
-  });
-  const hass = await prisma.variedad.upsert({
-    where: {
-      cultivoId_nombre: { cultivoId: aguacate.id, nombre: 'Hass' },
-    },
-    update: { activo: true },
-    create: {
-      cultivoId: aguacate.id,
+    {
       nombre: 'Hass',
       descripcion: 'Variedad estándar de exportación por contenido de aceite',
       duracionCicloDias: 240,
-      activo: true,
     },
-  });
+  );
 
   return { saladette, donBenito, criollo, hass };
 }

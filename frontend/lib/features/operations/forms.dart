@@ -11,6 +11,7 @@ import '../../data/api_client.dart';
 import '../../data/backend_repository.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
+import '../screens/screens.dart';
 import 'record_management.dart';
 
 class DataFormScreen extends StatefulWidget {
@@ -2062,6 +2063,26 @@ class _DataFormScreenState extends State<DataFormScreen> {
               (value) => value == null ? 'Selecciona una variedad.' : null,
         ),
       ),
+      if (store.role == UserRole.admin) ...[
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () async {
+              final createdVarietyName = await showCreateCropOrVarietyDialog(
+                context,
+                store,
+              );
+              if (!mounted || createdVarietyName == null) return;
+              setState(() {
+                selectedVariety = createdVarietyName;
+              });
+            },
+            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+            label: const Text('¿No está tu cultivo o variedad? Agrégalo aquí'),
+          ),
+        ),
+      ],
       const SizedBox(height: 20),
       FieldBlock(
         label: 'Nombre o temporada del ciclo',

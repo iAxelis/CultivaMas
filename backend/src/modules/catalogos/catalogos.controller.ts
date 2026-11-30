@@ -19,8 +19,14 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { CatalogosService } from './catalogos.service';
-import { CultivoResponseDto } from './dto/cultivo-response.dto';
-import { VariedadResponseDto } from './dto/variedad-response.dto';
+import {
+  CreateCultivoDto,
+  CultivoResponseDto,
+} from './dto/cultivo-response.dto';
+import {
+  CreateVariedadDto,
+  VariedadResponseDto,
+} from './dto/variedad-response.dto';
 import { TipoSueloResponseDto } from './dto/tipo-suelo-response.dto';
 import {
   FiltroUnidadMedidaDto,
@@ -42,18 +48,58 @@ export class CatalogosController {
   constructor(private readonly catalogosService: CatalogosService) {}
 
   @Get('cultivos')
-  @ApiOperation({ summary: 'Consultar catálogo de cultivos agrícolas' })
+  @ApiOperation({
+    summary:
+      'Consultar catálogo de cultivos agrícolas (globales + propios de la empresa)',
+  })
   @ApiQuery({ name: 'activo', required: false, type: Boolean })
   @ApiResponse({ status: 200, type: [CultivoResponseDto] })
   async obtenerCultivos(
     @Query('activo', new ParseBoolPipe({ optional: true })) activo?: boolean,
+    @CurrentUser('empresaId') empresaId?: number,
   ): Promise<CultivoResponseDto[]> {
-    return this.catalogosService.obtenerCultivos(activo);
+    return this.catalogosService.obtenerCultivos(activo, empresaId);
+  }
+
+  @Post('cultivos')
+  @RequirePermisos('catalogo:administrar')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary:
+      'Crear cultivo personalizado de la empresa (opcionalmente con variedad inicial)',
+  })
+  @ApiResponse({ status: 201, type: CultivoResponseDto })
+  @ApiResponse({ status: 409, description: 'Cultivo duplicado' })
+  async crearCultivo(
+    @CurrentUser('empresaId') empresaId: number,
+    @Body() dto: CreateCultivoDto,
+  ): Promise<CultivoResponseDto> {
+    return this.catalogosService.crearCultivo(empresaId, dto);
+  }
+
+  @Delete('cultivos/:id')
+  @RequirePermisos('catalogo:administrar')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Eliminar cultivo personalizado de la empresa',
+  })
+  @ApiResponse({ status: 204, description: 'Cultivo eliminado' })
+  @ApiResponse({
+    status: 400,
+    description: 'Es global o tiene ciclos asociados',
+  })
+  @ApiResponse({ status: 404, description: 'Cultivo no encontrado' })
+  async eliminarCultivo(
+    @CurrentUser('empresaId') empresaId: number,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<void> {
+    await this.catalogosService.eliminarCultivo(empresaId, id);
   }
 
   @Get('cultivos/:id/variedades')
   @ApiOperation({
-    summary: 'Consultar variedades asociadas a un cultivo específico',
+    summary:
+      'Consultar variedades asociadas a un cultivo específico (globales + propias de la empresa)',
   })
   @ApiQuery({ name: 'activo', required: false, type: Boolean })
   @ApiResponse({ status: 200, type: [VariedadResponseDto] })
@@ -61,8 +107,49 @@ export class CatalogosController {
   async obtenerVariedadesPorCultivo(
     @Param('id', ParseIntPipe) cultivoId: number,
     @Query('activo', new ParseBoolPipe({ optional: true })) activo?: boolean,
+    @CurrentUser('empresaId') empresaId?: number,
   ): Promise<VariedadResponseDto[]> {
-    return this.catalogosService.obtenerVariedades(cultivoId, activo);
+    return this.catalogosService.obtenerVariedades(
+      cultivoId,
+      activo,
+      empresaId,
+    );
+  }
+
+  @Post('cultivos/:id/variedades')
+  @RequirePermisos('catalogo:administrar')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Crear variedad personalizada para un cultivo de la empresa',
+  })
+  @ApiResponse({ status: 201, type: VariedadResponseDto })
+  @ApiResponse({ status: 404, description: 'Cultivo no encontrado' })
+  @ApiResponse({ status: 409, description: 'Variedad duplicada' })
+  async crearVariedad(
+    @CurrentUser('empresaId') empresaId: number,
+    @Param('id', ParseIntPipe) cultivoId: number,
+    @Body() dto: CreateVariedadDto,
+  ): Promise<VariedadResponseDto> {
+    return this.catalogosService.crearVariedad(empresaId, cultivoId, dto);
+  }
+
+  @Delete('variedades/:id')
+  @RequirePermisos('catalogo:administrar')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Eliminar variedad personalizada de la empresa',
+  })
+  @ApiResponse({ status: 204, description: 'Variedad eliminada' })
+  @ApiResponse({
+    status: 400,
+    description: 'Es global o tiene ciclos asociados',
+  })
+  @ApiResponse({ status: 404, description: 'Variedad no encontrada' })
+  async eliminarVariedad(
+    @CurrentUser('empresaId') empresaId: number,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<void> {
+    await this.catalogosService.eliminarVariedad(empresaId, id);
   }
 
   @Get('tipos-suelo')

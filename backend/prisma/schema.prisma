@@ -133,6 +133,8 @@ model Empresa {
   clientes        Cliente[]
   ciclos          CicloProduccion[]
   categoriasGasto CategoriaGasto[]
+  cultivos        Cultivo[]
+  variedades      Variedad[]
   adjuntos        Adjunto[]
   bitacora        BitacoraAuditoria[]
 
@@ -314,26 +316,33 @@ model Parcela {
 
 model Cultivo {
   id               Int        @id @default(autoincrement())
-  nombre           String     @unique @db.VarChar(100)
+  empresaId        Int?
+  nombre           String     @db.VarChar(100)
   nombreCientifico String?    @db.VarChar(150)
   descripcion      String?    @db.VarChar(500)
   activo           Boolean    @default(true)
+  empresa          Empresa?   @relation(fields: [empresaId], references: [id], onDelete: Restrict)
   variedades       Variedad[]
 
+  @@unique([empresaId, nombre])
+  @@index([empresaId])
   @@map("cultivo")
 }
 
 model Variedad {
   id                Int               @id @default(autoincrement())
+  empresaId         Int?
   cultivoId         Int
   nombre            String            @db.VarChar(100)
   descripcion       String?           @db.VarChar(500)
   duracionCicloDias Int?
   activo            Boolean           @default(true)
+  empresa           Empresa?          @relation(fields: [empresaId], references: [id], onDelete: Restrict)
   cultivo           Cultivo           @relation(fields: [cultivoId], references: [id], onDelete: Restrict)
   ciclos            CicloProduccion[]
 
-  @@unique([cultivoId, nombre])
+  @@unique([empresaId, cultivoId, nombre])
+  @@index([empresaId])
   @@index([cultivoId])
   @@map("variedad")
 }

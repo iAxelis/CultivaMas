@@ -5153,6 +5153,7 @@ class MoreScreen extends StatelessWidget {
           ('Proveedores', Icons.local_shipping_outlined, 'proveedores'),
         if (role != UserRole.capturista)
           ('Clientes', Icons.people_outline, 'clientes'),
+        ('Cultivos y variedades', Icons.grass_outlined, 'cultivos'),
         ('Categorías de gastos', Icons.category_outlined, 'categorias'),
         if (role != UserRole.capturista)
           ('Alertas', Icons.notifications_active_outlined, 'alertas'),
@@ -5323,6 +5324,7 @@ class ModuleScreen extends StatelessWidget {
     'predios': 'Predios y parcelas',
     'proveedores': 'Proveedores',
     'clientes': 'Clientes',
+    'cultivos': 'Cultivos y variedades',
     'categorias': 'Categorías de gastos',
     'alertas': 'Alertas',
     'usuarios': 'Usuarios y permisos',
@@ -5362,6 +5364,7 @@ class ModuleScreen extends StatelessWidget {
       'auditoria' => const _AuditModule(),
       'alertas' => const _AlertsModule(),
       'comparativo' => const _ComparisonModule(),
+      'cultivos' => const _CropsModule(),
       'categorias' => const _CategoriesModule(),
       'proveedores' => const _SuppliersModule(),
       'reportes' => const _ReportsModule(),
@@ -7132,14 +7135,525 @@ class _CategoryCard extends StatelessWidget {
                                   ),
                               icon: const Icon(Icons.delete_outline_rounded),
                             )
-                            : const Icon(Icons.drag_handle_rounded),
+                                : const Icon(Icons.drag_handle_rounded),
+                      );
+                    },
+                  ),
+            ],
+          ),
+        );
+      }
+    }
+
+class _CropsModule extends StatelessWidget {
+  const _CropsModule();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
+    final isAdmin = store.role == UserRole.admin;
+    final crops = store.catalogs['crops'] ?? const <Map<String, dynamic>>[];
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        InfoBanner(
+          icon: Icons.grass_outlined,
+          tone: AppColors.green,
+          title: 'Catálogo de cultivos y variedades',
+          text:
+              isAdmin
+                  ? 'Consulta los cultivos base y registra los que siembra tu empresa junto con sus variedades.'
+                  : 'Catálogo de cultivos y variedades habilitados para los ciclos de tu empresa.',
+        ),
+        const SizedBox(height: 16),
+        for (final crop in crops)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _CropCard(
+              crop: crop,
+              varieties: _varietiesForCrop(store, crop),
+              canManage: isAdmin,
+              onAddVariety: (cropId) {
+                showCreateCropOrVarietyDialog(
+                  context,
+                  store,
+                  initialCropId: cropId,
+                );
+              },
+              onDeleteCrop: (id, name) async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder:
+                      (dialogContext) => AlertDialog(
+                        title: const Text('Eliminar cultivo'),
+                        content: Text(
+                          'Se dará de baja el cultivo "$name" y sus variedades personalizadas si no tienen ciclos asociados.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, false),
+                            child: const Text('Cancelar'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: const Text('Eliminar'),
+                          ),
+                        ],
+                      ),
+                );
+                if (ok != true || !context.mounted) return;
+                try {
+                  await store.deleteResource('catalogos/cultivos/$id');
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Cultivo eliminado')),
                   );
-                },
+                } catch (error) {
+                  if (!context.mounted) return;
+                  final msg =
+                      error is ApiException ? error.message : '$error';
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(msg)));
+                }
+              },
+              onDeleteVariety: (id, name) async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder:
+                      (dialogContext) => AlertDialog(
+                        title: const Text('Eliminar variedad'),
+                        content: Text(
+                          'Se dará de baja la variedad "$name" si no tiene ciclos asociados.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, false),
+                            child: const Text('Cancelar'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: const Text('Eliminar'),
+                          ),
+                        ],
+                      ),
+                );
+                if (ok != true || !context.mounted) return;
+                try {
+                  await store.deleteResource('catalogos/variedades/$id');
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Variedad eliminada')),
+                  );
+                } catch (error) {
+                  if (!context.mounted) return;
+                  final msg =
+                      error is ApiException ? error.message : '$error';
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(msg)));
+                }
+              },
+            ),
+          ),
+        if (isAdmin) ...[
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: () => showCreateCropOrVarietyDialog(context, store),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Nuevo cultivo o variedad'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<Map<String, dynamic>> _varietiesForCrop(
+    AppStore store,
+    Map<String, dynamic> crop,
+  ) {
+    final embedded = crop['variedades'];
+    if (embedded is List && embedded.isNotEmpty) {
+      return embedded
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    }
+    final cropId = '${crop['id']}';
+    final allVarieties =
+        store.catalogs['varieties'] ?? const <Map<String, dynamic>>[];
+    return allVarieties.where((v) => '${v['cultivoId']}' == cropId).toList();
+  }
+}
+
+class _CropCard extends StatelessWidget {
+  const _CropCard({
+    required this.crop,
+    required this.varieties,
+    required this.canManage,
+    required this.onAddVariety,
+    required this.onDeleteCrop,
+    required this.onDeleteVariety,
+  });
+
+  final Map<String, dynamic> crop;
+  final List<Map<String, dynamic>> varieties;
+  final bool canManage;
+  final ValueChanged<int> onAddVariety;
+  final void Function(dynamic id, String name) onDeleteCrop;
+  final void Function(dynamic id, String name) onDeleteVariety;
+
+  @override
+  Widget build(BuildContext context) {
+    final isCustomCrop = crop['esPersonalizado'] == true;
+    final cropDesc = '${crop['descripcion'] ?? ''}'.trim();
+    final countLabel =
+        varieties.length == 1
+            ? '1 variedad disponible'
+            : '${varieties.length} variedades disponibles';
+    final subtitleText =
+        cropDesc.isEmpty ? countLabel : '$cropDesc · $countLabel';
+    final cropId =
+        crop['id'] is int
+            ? crop['id'] as int
+            : int.tryParse('${crop['id']}');
+
+    return Card(
+      child: ExpansionTile(
+        leading: const IconBox(Icons.grass_outlined),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${crop['nombre']}',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
+            ),
+            if (isCustomCrop)
+              const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: StatusPill('Propio', AppColors.green),
+              ),
+            if (canManage && isCustomCrop)
+              IconButton(
+                tooltip: 'Eliminar cultivo personalizado',
+                onPressed: () => onDeleteCrop(crop['id'], '${crop['nombre']}'),
+                icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              ),
+          ],
+        ),
+        subtitle: Text(
+          subtitleText,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        children: [
+          for (final variety in varieties)
+            Builder(
+              builder: (context) {
+                final varDesc = '${variety['descripcion'] ?? ''}'.trim();
+                final days = variety['duracionCicloDias'];
+                final daysLabel =
+                    days != null
+                        ? 'Duración estimada: $days días'
+                        : 'Duración abierta';
+                final fullSubtitle =
+                    varDesc.isEmpty ? daysLabel : '$daysLabel · $varDesc';
+                final isCustomVariety = variety['esPersonalizada'] == true;
+
+                return ListTile(
+                  contentPadding: const EdgeInsets.only(left: 72, right: 16),
+                  title: Text('${variety['nombre']}'),
+                  subtitle: Text(fullSubtitle),
+                  trailing:
+                      canManage && isCustomVariety
+                          ? IconButton(
+                            tooltip: 'Eliminar variedad personalizada',
+                            onPressed:
+                                () => onDeleteVariety(
+                                  variety['id'],
+                                  '${variety['nombre']}',
+                                ),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                          )
+                          : const Icon(
+                            Icons.spa_outlined,
+                            size: 18,
+                            color: AppColors.tertiaryInk,
+                          ),
+                );
+              },
+            ),
+          if (canManage && cropId != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 60, right: 16, bottom: 8),
+                child: TextButton.icon(
+                  onPressed: () => onAddVariety(cropId),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text('Agregar variedad a ${crop['nombre']}'),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
+}
+
+Future<String?> showCreateCropOrVarietyDialog(
+  BuildContext context,
+  AppStore store, {
+  int? initialCropId,
+}) async {
+  final cropNameCtrl = TextEditingController();
+  final varietyNameCtrl = TextEditingController();
+  final durationCtrl = TextEditingController();
+  final descCtrl = TextEditingController();
+  final crops = store.catalogs['crops'] ?? const <Map<String, dynamic>>[];
+
+  var isExistingCrop = initialCropId != null && crops.isNotEmpty;
+  int? selectedCropId =
+      initialCropId ??
+      (crops.isNotEmpty
+          ? (crops.first['id'] is int
+              ? crops.first['id'] as int
+              : int.tryParse('${crops.first['id']}'))
+          : null);
+
+  void showMsg(BuildContext ctx, String text) {
+    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  return showDialog<String>(
+    context: context,
+    builder:
+        (dialogContext) => StatefulBuilder(
+          builder:
+              (context, setModalState) => AlertDialog(
+                title: const Text('Nuevo cultivo o variedad'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '¿Qué deseas registrar?',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChip(
+                            selected: !isExistingCrop,
+                            label: const Text('Nuevo cultivo'),
+                            avatar: const Icon(Icons.grass_outlined, size: 18),
+                            onSelected: (_) {
+                              setModalState(() {
+                                isExistingCrop = false;
+                              });
+                            },
+                          ),
+                          if (crops.isNotEmpty)
+                            FilterChip(
+                              selected: isExistingCrop,
+                              label: const Text('Variedad de cultivo existente'),
+                              avatar: const Icon(Icons.spa_outlined, size: 18),
+                              onSelected: (_) {
+                                setModalState(() {
+                                  isExistingCrop = true;
+                                  selectedCropId ??=
+                                      crops.first['id'] is int
+                                          ? crops.first['id'] as int
+                                          : int.tryParse(
+                                            '${crops.first['id']}',
+                                          );
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.section,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          !isExistingCrop
+                              ? 'Registra un cultivo nuevo para tu empresa (ej. Pepino, Fresa) junto con su primera variedad para usarlo de inmediato en tus ciclos.'
+                              : 'Agrega una nueva variedad o semilla dentro de un cultivo que ya está en tu catálogo.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      if (isExistingCrop) ...[
+                        DropdownButtonFormField<int>(
+                          initialValue: selectedCropId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Cultivo *',
+                          ),
+                          items: [
+                            for (final c in crops)
+                              if ((c['id'] is int
+                                      ? c['id'] as int
+                                      : int.tryParse('${c['id']}')) !=
+                                  null)
+                                DropdownMenuItem(
+                                  value:
+                                      c['id'] is int
+                                          ? c['id'] as int
+                                          : int.parse('${c['id']}'),
+                                  child: Text(
+                                    '${c['nombre']}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                          ],
+                          onChanged:
+                              (val) => setModalState(() => selectedCropId = val),
+                        ),
+                        const SizedBox(height: 12),
+                      ] else ...[
+                        TextField(
+                          controller: cropNameCtrl,
+                          maxLength: 100,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre del cultivo *',
+                            hintText: 'Ej. Pepino, Fresa, Sorgo',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      TextField(
+                        controller: varietyNameCtrl,
+                        maxLength: 100,
+                        decoration: InputDecoration(
+                          labelText:
+                              !isExistingCrop
+                                  ? 'Nombre de la primera variedad *'
+                                  : 'Nombre de la variedad *',
+                          hintText: 'Ej. Poinsett 76, Criollo, Hass',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: durationCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Duración estimada en días (opcional)',
+                          hintText: 'Ej. 90',
+                          helperText:
+                              'Ayuda a calcular la fecha estimada de cosecha.',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: descCtrl,
+                        maxLength: 255,
+                        decoration: const InputDecoration(
+                          labelText: 'Descripción o notas (opcional)',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: () async {
+                      final cropName = cropNameCtrl.text.trim();
+                      final varietyName = varietyNameCtrl.text.trim();
+                      final durationText = durationCtrl.text.trim();
+                      final descText = descCtrl.text.trim();
+
+                      if (!isExistingCrop && cropName.length < 2) {
+                        showMsg(
+                          context,
+                          'Ingresa el nombre del cultivo (mínimo 2 caracteres).',
+                        );
+                        return;
+                      }
+                      if (varietyName.length < 2) {
+                        showMsg(
+                          context,
+                          'Ingresa el nombre de la variedad (mínimo 2 caracteres).',
+                        );
+                        return;
+                      }
+                      int? durationDays;
+                      if (durationText.isNotEmpty) {
+                        durationDays = int.tryParse(durationText);
+                        if (durationDays == null ||
+                            durationDays < 1 ||
+                            durationDays > 3650) {
+                          showMsg(
+                            context,
+                            'La duración debe ser un número entre 1 y 3650 días.',
+                          );
+                          return;
+                        }
+                      }
+
+                      try {
+                        if (!isExistingCrop) {
+                          await store.createResource(
+                            'catalogos/cultivos',
+                            body: {
+                              'nombre': cropName,
+                              'variedadInicial': varietyName,
+                              if (durationDays != null)
+                                'duracionCicloDias': durationDays,
+                              if (descText.isNotEmpty) 'descripcion': descText,
+                            },
+                          );
+                        } else {
+                          if (selectedCropId == null) {
+                            showMsg(context, 'Selecciona un cultivo.');
+                            return;
+                          }
+                          await store.createResource(
+                            'catalogos/cultivos/$selectedCropId/variedades',
+                            body: {
+                              'nombre': varietyName,
+                              if (durationDays != null)
+                                'duracionCicloDias': durationDays,
+                              if (descText.isNotEmpty) 'descripcion': descText,
+                            },
+                          );
+                        }
+                        if (!dialogContext.mounted) return;
+                        Navigator.pop(dialogContext, varietyName);
+                        if (context.mounted) {
+                          showMsg(
+                            context,
+                            !isExistingCrop
+                                ? 'Cultivo y variedad registrados'
+                                : 'Variedad registrada',
+                          );
+                        }
+                      } catch (error) {
+                        if (!context.mounted) return;
+                        final msg =
+                            error is ApiException ? error.message : '$error';
+                        showMsg(context, msg);
+                      }
+                    },
+                    child: const Text('Guardar'),
+                  ),
+                ],
+              ),
+        ),
+  );
 }
 
 class _SuppliersModule extends StatelessWidget {

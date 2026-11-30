@@ -144,6 +144,10 @@ GoRouter createAppRouter(AppStore store) => GoRouter(
       builder: (_, __) => const ModuleScreen(slug: 'proveedores'),
     ),
     GoRoute(
+      path: '/crops',
+      builder: (_, __) => const ModuleScreen(slug: 'cultivos'),
+    ),
+    GoRoute(
       path: '/expense-categories',
       builder: (_, __) => const ModuleScreen(slug: 'categorias'),
     ),
@@ -207,6 +211,7 @@ GoRouter createAppRouter(AppStore store) => GoRouter(
 
 const _moduleSlugForPath = {
   '/properties': 'predios',
+  '/crops': 'cultivos',
   '/receivables': 'cuentas-por-cobrar',
   '/clients': 'clientes',
   '/suppliers': 'proveedores',
