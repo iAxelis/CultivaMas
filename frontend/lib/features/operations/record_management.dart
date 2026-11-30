@@ -37,10 +37,30 @@ String resolveUnitLabel(AppStore store, Object? rawUnitId) {
   if (id == null || id.isEmpty) return 'unidades';
   for (final unit in store.catalogs['units'] ?? const []) {
     if (unit['id']?.toString() == id) {
-      return '${unit['codigo'] ?? unit['nombre'] ?? 'unidades'}';
+      return '${unit['nombre'] ?? unit['codigo'] ?? 'unidades'}';
     }
   }
   return 'unidades';
+}
+
+double resolveUnitFactor(AppStore store, Object? rawUnitId) {
+  final id = rawUnitId?.toString();
+  if (id == null || id.isEmpty) return 1;
+  for (final unit in store.catalogs['units'] ?? const []) {
+    if (unit['id']?.toString() == id) {
+      return parseDecimal('${unit['factorABase'] ?? ''}') ?? 1;
+    }
+  }
+  return 1;
+}
+
+String formatHarvestRecordLabel(ActivityRecord record) {
+  final qtyText =
+      record.value == null
+          ? ''
+          : ' · ${quantity.format(record.value)} ${record.unit ?? 'kg'}';
+  final dateText = DateFormat('dd/MM', 'es_MX').format(record.date);
+  return '${record.title}$qtyText ($dateText)';
 }
 
 String resolveCycleLabel(AppStore store, String? cycleId) {
@@ -99,7 +119,10 @@ String resolveResponsibleName(
   for (final user in store.users) {
     if (user.id == id) return user.name;
   }
-  return 'Usuario #$id';
+  if (store.currentUser.id == id && store.currentUser.name.trim().isNotEmpty) {
+    return store.currentUser.name;
+  }
+  return 'Colaborador #$id';
 }
 
 Future<void> showRecordDetailSheet(
@@ -188,8 +211,12 @@ Future<void> showRecordDetailSheet(
         '${quantity.format(record.value)} $unitLabel',
       ));
     }
-    final eqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
-    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kg') {
+    final rawEqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
+    final factor = resolveUnitFactor(store, source['unidadId']);
+    final eqKg =
+        rawEqKg ??
+        (record.value != null && factor != 1 ? record.value! * factor : null);
+    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kilogramo') {
       details.add(('Equivalente en kg', '${quantity.format(eqKg)} kg'));
     }
     final quality = source['calidad']?.toString() ?? '';
@@ -212,8 +239,12 @@ Future<void> showRecordDetailSheet(
         '${quantity.format(record.value)} $unitLabel',
       ));
     }
-    final eqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
-    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kg') {
+    final rawEqKg = parseDecimal('${source['cantidadKgEquivalente'] ?? ''}');
+    final factor = resolveUnitFactor(store, source['unidadId']);
+    final eqKg =
+        rawEqKg ??
+        (record.value != null && factor != 1 ? record.value! * factor : null);
+    if (eqKg != null && eqKg > 0 && unitLabel.toLowerCase() != 'kilogramo') {
       details.add(('Equivalente en kg', '${quantity.format(eqKg)} kg'));
     }
     final stage = source['etapa']?.toString() ?? '';
@@ -228,7 +259,7 @@ Future<void> showRecordDetailSheet(
       details.add((
         'Cosecha vinculada',
         linked.isNotEmpty
-            ? '${linked.first.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(linked.first.date)})'
+            ? formatHarvestRecordLabel(linked.first)
             : 'Cosecha #$linkedHarvestId',
       ));
     }
@@ -890,9 +921,7 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
             harvests.add(
               DropdownMenuItem<int?>(
                 value: id,
-                child: Text(
-                  '${rec.title} (${DateFormat('dd/MM/yyyy', 'es_MX').format(rec.date)})',
-                ),
+                child: Text(formatHarvestRecordLabel(rec)),
               ),
             );
           }

@@ -1461,9 +1461,10 @@ class HomeScreen extends StatelessWidget {
       0,
       (sum, cycle) => sum + cycle.harvestedKg,
     );
-    final lostKg = store.records
-        .where((record) => record.kind == 'Merma')
-        .fold<double>(0, (sum, record) => sum + (record.value ?? 0));
+    final lostKg = store.cycles.fold<double>(
+      0,
+      (sum, cycle) => sum + cycle.fieldLossKg + cycle.postHarvestLossKg,
+    );
     final soldKg = store.sales
         .where((sale) => !sale.cancelled)
         .fold<double>(0, (sum, sale) => sum + sale.kg);
@@ -4005,7 +4006,11 @@ class _CycleMoney extends StatelessWidget {
                     leading: const PlainLeadingIcon(
                       Icons.local_shipping_rounded,
                     ),
-                    title: Text('Venta ${sale.id}'),
+                    title: Text(
+                      sale.invoiceNumber.trim().isNotEmpty
+                          ? sale.invoiceNumber.trim()
+                          : 'Venta #${sale.id}',
+                    ),
                     subtitle: Text(
                       '${sale.client} · ${quantity.format(sale.kg)} kg',
                     ),
@@ -5105,7 +5110,9 @@ class _ReceivablesModuleState extends State<_ReceivablesModule> {
   Widget build(BuildContext context) {
     final sales = context.watch<AppStore>().sales.where(
       (sale) =>
-          sale.paid < sale.total && (filter == null || sale.status == filter),
+          !sale.cancelled &&
+          sale.paid < sale.total &&
+          (filter == null || sale.status == filter),
     );
     final total = sales.fold<double>(
       0,

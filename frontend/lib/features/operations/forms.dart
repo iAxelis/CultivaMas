@@ -11,6 +11,7 @@ import '../../data/api_client.dart';
 import '../../data/backend_repository.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
+import 'record_management.dart';
 
 class DataFormScreen extends StatefulWidget {
   const DataFormScreen({
@@ -370,7 +371,11 @@ class _DataFormScreenState extends State<DataFormScreen> {
             .toSet();
     final availableParcels =
         parcels
-            .where((parcel) => !occupiedParcelIds.contains(parcel.id))
+            .where(
+              (parcel) =>
+                  parcel.status != 'INACTIVA' &&
+                  !occupiedParcelIds.contains(parcel.id),
+            )
             .toList();
     if (widget.type == 'cycle' &&
         selectedParcel == null &&
@@ -439,8 +444,10 @@ class _DataFormScreenState extends State<DataFormScreen> {
     final locked =
         cycleId != null &&
         widget.type != 'payment' &&
+        store.cycles.any((item) => item.id == cycleId) &&
         (store.cycle(cycleId!).status == CycleStatus.finalizado ||
-            store.cycle(cycleId!).status == CycleStatus.cerrado);
+            store.cycle(cycleId!).status == CycleStatus.cerrado ||
+            store.cycle(cycleId!).status == CycleStatus.cancelado);
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       bottomNavigationBar: SafeArea(
@@ -1225,7 +1232,10 @@ class _DataFormScreenState extends State<DataFormScreen> {
             ),
             for (final record in harvestRecords)
               if (record.id != null)
-                DropdownMenuItem(value: record.id, child: Text(record.title)),
+                DropdownMenuItem(
+                  value: record.id,
+                  child: Text(formatHarvestRecordLabel(record)),
+                ),
           ],
           onChanged: (value) {
             if (value != null) setState(() => lossOrigin = value);
@@ -1472,7 +1482,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
                   for (final record in harvestRecords)
                     DropdownMenuItem(
                       value: record.id,
-                      child: Text(record.title),
+                      child: Text(formatHarvestRecordLabel(record)),
                     ),
                 ],
                 onChanged: (value) {
@@ -1629,7 +1639,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
                         for (final record in harvestRecords)
                           DropdownMenuItem(
                             value: record.id,
-                            child: Text(record.title),
+                            child: Text(formatHarvestRecordLabel(record)),
                           ),
                       ],
                       onChanged: (value) {
@@ -1853,7 +1863,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
             Text(sale.client, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
             Text(
-              '${sale.id} · Saldo ${moneyExact.format(sale.total - sale.paid)}',
+              '${sale.invoiceNumber.trim().isNotEmpty ? sale.invoiceNumber.trim() : 'Venta #${sale.id}'} · Saldo ${moneyExact.format(sale.total - sale.paid)}',
             ),
           ],
         ),
@@ -1948,7 +1958,12 @@ class _DataFormScreenState extends State<DataFormScreen> {
             .whereType<String>()
             .toSet();
     final available =
-        parcels.where((parcel) => !occupied.contains(parcel.id)).toList();
+        parcels
+            .where(
+              (parcel) =>
+                  parcel.status != 'INACTIVA' && !occupied.contains(parcel.id),
+            )
+            .toList();
     final varieties = store.catalogs['varieties'] ?? [];
     final selectedVarietyRow = _firstOrNull(
       varieties.where((row) => '${row['nombre']}' == selectedVariety),
@@ -2436,7 +2451,20 @@ class _DataFormScreenState extends State<DataFormScreen> {
           );
           final createdCycleId = createdResource['id']?.toString() ?? '';
           if (startCycleImmediately && createdCycleId.isNotEmpty) {
-            await store.transitionCycle(createdCycleId, 'iniciar');
+            try {
+              await store.transitionCycle(createdCycleId, 'iniciar');
+            } on ApiException catch (error) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'El ciclo se guardó como Planificado, pero no pudo activarse: ${error.message}',
+                  ),
+                ),
+              );
+              context.pop();
+              return;
+            }
           }
           break;
         case 'close':

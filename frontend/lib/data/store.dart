@@ -107,10 +107,11 @@ class AppStore extends ChangeNotifier {
       !isAuthenticated || role == UserRole.admin;
 
   double availableKg(FarmCycle cycle) {
+    final hasLoadedSales = role != UserRole.capturista && sales.isNotEmpty;
     final soldFromSales = sales
         .where((sale) => sale.cycleId == cycle.id && !sale.cancelled)
         .fold<double>(0, (sum, sale) => sum + sale.kg);
-    final effectiveSold = soldFromSales > 0 ? soldFromSales : cycle.soldKg;
+    final effectiveSold = hasLoadedSales ? soldFromSales : cycle.soldKg;
     return (cycle.harvestedKg - cycle.postHarvestLossKg - effectiveSold).clamp(
       0,
       double.infinity,
@@ -441,7 +442,15 @@ class AppStore extends ChangeNotifier {
         _loadUsers(_workspaceRaw['users']!);
       }
       if (updatedKeys.any(
-        const {'activities', 'expenses', 'harvests', 'losses'}.contains,
+        const {
+          'activities',
+          'expenses',
+          'harvests',
+          'losses',
+          'activityTypes',
+          'units',
+          'lossReasons',
+        }.contains,
       )) {
         _loadRecords(_workspaceRaw);
       }
@@ -678,6 +687,21 @@ class AppStore extends ChangeNotifier {
   }
 
   void _loadRecords(Map<String, List<Map<String, dynamic>>> data) {
+    final activityTypeNames = {
+      for (final row in data['activityTypes'] ?? const [])
+        _id(row['id']): _text(row['nombre']),
+    };
+    final lossReasonNames = {
+      for (final row in data['lossReasons'] ?? const [])
+        _id(row['id']): _text(row['nombre']),
+    };
+    final unitLabels = {
+      for (final row in data['units'] ?? const [])
+        _id(row['id']): _text(
+          row['nombre'],
+          fallback: _text(row['codigo'], fallback: 'kg'),
+        ),
+    };
     records
       ..clear()
       ..addAll(
@@ -685,7 +709,12 @@ class AppStore extends ChangeNotifier {
           for (final row in data['activities']!)
             ActivityRecord(
               id: _id(row['id']),
-              title: _text(row['tipoActividadNombre'], fallback: 'Actividad'),
+              title: _text(
+                row['tipoActividadNombre'],
+                fallback:
+                    activityTypeNames[_id(row['tipoActividadId'])] ??
+                    'Actividad',
+              ),
               detail: _text(row['descripcion']),
               kind: 'Actividad',
               date: _date(row['fecha']),
@@ -715,13 +744,14 @@ class AppStore extends ChangeNotifier {
           for (final row in data['harvests']!)
             ActivityRecord(
               id: _id(row['id']),
-              title: 'Cosecha registrada',
+              title:
+                  'Cosecha #${_id(row['id'])} · ${_humanizeHarvestQualityShort(_text(row['calidad']))}',
               detail: _text(row['observaciones']),
               kind: 'Cosecha',
               date: _date(row['fecha']),
               cycleId: _id(row['cicloId']),
               value: _decimal(row['cantidad']),
-              unit: 'kg',
+              unit: unitLabels[_id(row['unidadId'])] ?? 'kg',
               resourcePath: 'cosechas',
               createdById: _id(row['creadoPorId']),
               sourceData: row,
@@ -729,13 +759,14 @@ class AppStore extends ChangeNotifier {
           for (final row in data['losses']!)
             ActivityRecord(
               id: _id(row['id']),
-              title: 'Merma registrada',
+              title:
+                  'Merma · ${lossReasonNames[_id(row['motivoId'])] ?? 'Registrada'}',
               detail: _text(row['observaciones']),
               kind: 'Merma',
               date: _date(row['fecha']),
               cycleId: _id(row['cicloId']),
               value: _decimal(row['cantidad']),
-              unit: 'kg',
+              unit: unitLabels[_id(row['unidadId'])] ?? 'kg',
               resourcePath: 'mermas',
               createdById: _id(row['creadoPorId']),
               sourceData: row,
@@ -1415,6 +1446,16 @@ String _humanizeEntityName(String raw) => switch (raw.toLowerCase()) {
   'empresa' => 'Empresa',
   '' => '',
   _ => _humanizeCode(raw),
+};
+
+String _humanizeHarvestQualityShort(String raw) => switch (raw.toUpperCase()) {
+  'EXTRA' => 'Extra',
+  'PRIMERA' => 'Primera',
+  'SEGUNDA' => 'Segunda',
+  'TERCERA' => 'Tercera',
+  'INDUSTRIAL' => 'Industrial',
+  '' => 'Registrada',
+  _ => raw,
 };
 
 String _humanizeCode(String raw) {
