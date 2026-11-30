@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/alerts.dart';
 import '../../core/theme.dart';
 import '../../core/validation.dart';
 import '../../core/widgets.dart';
@@ -714,18 +715,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
       });
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     } on PlatformException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error.message ?? 'No se pudo seleccionar el archivo.',
-            ),
-          ),
+        mostrarAlertaError(
+          context,
+          error.message ?? 'No se pudo seleccionar el archivo.',
         );
       }
     }
@@ -1043,7 +1039,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
             controller: quantityController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             validator: (value) => _positiveNumberError(value, 'La cantidad'),
-            decoration: const InputDecoration(hintText: '10'),
+            decoration: const InputDecoration(hintText: 'Ej. 10'),
           ),
         ),
         FieldBlock(
@@ -1056,7 +1052,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
                 (value) => _positiveNumberError(value, 'El costo unitario'),
             decoration: const InputDecoration(
               prefixText: '\$ ',
-              hintText: '800',
+              hintText: 'Ej. 800',
             ),
           ),
         ),
@@ -2217,7 +2213,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
               (value) => _positiveNumberError(value, 'La meta de producción'),
           decoration: const InputDecoration(
             suffixText: 'kg',
-            hintText: '12,000',
+            hintText: 'Ej. 12,000',
           ),
         ),
       ),
@@ -2311,21 +2307,17 @@ class _DataFormScreenState extends State<DataFormScreen> {
     final isFormValid = formKey.currentState!.validate();
     final validationMessage = _validationMessage(store);
     if (!isFormValid || validationMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            validationMessage ??
-                'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
-          ),
-        ),
+      mostrarAlertaError(
+        context,
+        validationMessage ??
+            'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
       );
       return;
     }
     if (!_canSave(store)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Revisa los campos marcados antes de guardar.'),
-        ),
+      mostrarAlertaError(
+        context,
+        'Revisa los campos marcados antes de guardar.',
       );
       return;
     }
@@ -2538,12 +2530,9 @@ class _DataFormScreenState extends State<DataFormScreen> {
               await store.transitionCycle(createdCycleId, 'iniciar');
             } on ApiException catch (error) {
               if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'El ciclo se guardó como Planificado, pero no pudo activarse: ${error.message}',
-                  ),
-                ),
+              mostrarAlertaError(
+                context,
+                'El ciclo se guardó como Planificado, pero no pudo activarse: ${error.message}',
               );
               context.pop();
               return;
@@ -2580,12 +2569,9 @@ class _DataFormScreenState extends State<DataFormScreen> {
           );
         } on ApiException catch (error) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'El registro se guardó, pero no se pudo cargar el adjunto: ${error.message}',
-              ),
-            ),
+          mostrarAlertaError(
+            context,
+            'El registro se guardó, pero no se pudo cargar el adjunto: ${error.message}',
           );
           context.pop();
           return;
@@ -2593,21 +2579,18 @@ class _DataFormScreenState extends State<DataFormScreen> {
       }
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            store.dataError == null
-                ? 'Registro guardado en el servidor.'
-                : 'Se guardó, pero no se pudo actualizar la información: ${store.dataError}',
-          ),
-        ),
-      );
+      if (store.dataError == null) {
+        mostrarExito(context, 'Datos guardados con éxito.');
+      } else {
+        mostrarAlertaError(
+          context,
+          'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.',
+        );
+      }
       context.pop();
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     } finally {
       if (mounted) setState(() => isSaving = false);

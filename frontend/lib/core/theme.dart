@@ -165,6 +165,10 @@ ThemeData buildTheme() {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Colors.white,
+      hintStyle: TextStyle(
+        color: AppColors.tertiaryInk.withValues(alpha: .72),
+        fontWeight: FontWeight.w400,
+      ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -237,5 +241,18 @@ ThemeData buildTheme() {
       padding: const EdgeInsets.symmetric(horizontal: 8),
     ),
     dividerTheme: const DividerThemeData(color: AppColors.border),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.darkGreen,
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      contentTextStyle: const TextStyle(
+        color: Colors.white,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+      ),
+      actionTextColor: AppColors.lightGreen,
+    ),
   );
 }

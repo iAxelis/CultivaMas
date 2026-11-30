@@ -79,7 +79,7 @@ const PLANES = [
   {
     codigo: 'BASICO',
     nombre: 'Básico',
-    precioMensual: 299.0,
+    precioMensual: 149.0,
     maxParcelas: 3,
     maxUsuarios: 1,
     incluyeReportes: false,
@@ -87,7 +87,7 @@ const PLANES = [
   {
     codigo: 'PRODUCTOR',
     nombre: 'Productor',
-    precioMensual: 699.0,
+    precioMensual: 399.0,
     maxParcelas: 10,
     maxUsuarios: 3,
     incluyeReportes: false,
@@ -95,7 +95,7 @@ const PLANES = [
   {
     codigo: 'PROFESIONAL',
     nombre: 'Profesional',
-    precioMensual: 1299.0,
+    precioMensual: 899.0,
     maxParcelas: 30,
     maxUsuarios: 10,
     incluyeReportes: true,

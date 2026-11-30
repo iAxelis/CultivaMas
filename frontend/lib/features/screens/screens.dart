@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/alerts.dart';
 import '../../core/theme.dart';
 import '../../core/validation.dart';
 import '../../core/widgets.dart';
@@ -56,25 +57,15 @@ Future<void> _downloadReport(
       );
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Reporte guardado en Descargas ($name.$extension).'),
-        ),
-      );
+      mostrarExito(context, 'Reporte guardado en Descargas ($name.$extension).');
     }
   } on ApiException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      mostrarAlertaError(context, error.message);
     }
   } on PlatformException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.message ?? 'No se pudo guardar el reporte.'),
-        ),
-      );
+      mostrarAlertaError(context, error.message ?? 'No se pudo guardar el reporte.');
     }
   }
 }
@@ -104,9 +95,7 @@ Future<void> _confirmSignOut(BuildContext context) async {
     await context.read<AppStore>().signOut();
   } on ApiException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      mostrarAlertaError(context, error.message);
     }
   } finally {
     if (context.mounted) context.go('/login');
@@ -143,14 +132,10 @@ Future<void> _deleteResource(
   try {
     await store.deleteResource(path);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('$label eliminado correctamente.')));
+    mostrarExito(context, '$label eliminado correctamente.');
   } on ApiException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      mostrarAlertaError(context, error.message);
     }
   }
 }
@@ -347,13 +332,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         options: Options(extra: {'skipAuthRefresh': true}),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Si el correo está registrado, te llegará un código de verificación de 6 dígitos.',
-          ),
-        ),
-      );
+      mostrarExito(context, 'Si el correo está registrado, te llegará un código de verificación de 6 dígitos.');
       context.push('/verificar-codigo-contrasena', extra: email);
     } on DioException catch (error) {
       if (!mounted) return;
@@ -401,7 +380,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   autofillHints: const [AutofillHints.email],
                   decoration: const InputDecoration(
                     labelText: 'Correo electrónico',
-                    hintText: 'nombre@rancho.mx',
+                    hintText: 'Ej. nombre@rancho.mx',
                     prefixIcon: Icon(Icons.mail_outline_rounded),
                   ),
                   validator:
@@ -538,13 +517,7 @@ class _VerifyRecoveryOtpScreenState extends State<VerifyRecoveryOtpScreen> {
       );
       if (!mounted) return;
       _startResendCooldown();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Solicitamos un nuevo código de verificación para ${widget.email}.',
-          ),
-        ),
-      );
+      mostrarExito(context, 'Solicitamos un nuevo código de verificación para ${widget.email}.');
     } on DioException catch (error) {
       if (!mounted) return;
       setState(() => errorMessage = ApiException.fromDio(error).message);
@@ -727,11 +700,7 @@ class _RecoveryPasswordScreenState extends State<RecoveryPasswordScreen> {
       await context.read<AppStore>().signOut();
       if (!mounted) return;
       context.go('/login');
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Contraseña actualizada. Ya puedes iniciar sesión.'),
-        ),
-      );
+      mostrarExito(context, 'Contraseña actualizada. Ya puedes iniciar sesión.');
     } on DioException catch (error) {
       if (!mounted) return;
       setState(() => errorMessage = ApiException.fromDio(error).message);
@@ -962,7 +931,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   autofillHints: const [AutofillHints.email],
                   decoration: const InputDecoration(
                     labelText: 'Correo electrónico',
-                    hintText: 'nombre@rancho.mx',
+                    hintText: 'Ej. nombre@rancho.mx',
                     prefixIcon: Icon(Icons.mail_outline_rounded),
                   ),
                   validator: (value) {
@@ -1103,7 +1072,8 @@ class CompanyFormScreen extends StatefulWidget {
 
 class _CompanyFormScreenState extends State<CompanyFormScreen> {
   final formKey = GlobalKey<FormState>();
-  final nameController = TextEditingController();
+  final nombreController = TextEditingController();
+  final apellidoController = TextEditingController();
   final emailController = TextEditingController();
   final phoneController = TextEditingController();
   final passwordController = TextEditingController();
@@ -1113,16 +1083,16 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
   final otpController = TextEditingController();
   final addressController = TextEditingController();
   late final apiClient = widget.apiClient ?? ApiClient();
-  String plan = 'Productor';
-  bool accepted = false;
+  String plan = '';
+  int paso = 1;
   bool showPassword = false;
-  bool showAcceptedError = false;
   bool otpRequested = false;
   bool isSubmitting = false;
 
   @override
   void dispose() {
-    nameController.dispose();
+    nombreController.dispose();
+    apellidoController.dispose();
     emailController.dispose();
     phoneController.dispose();
     passwordController.dispose();
@@ -1144,7 +1114,6 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
   }
 
   Map<String, Object?> _registrationBody() {
-    final administratorName = nameController.text.trim().split(RegExp(r'\s+'));
     return {
       'nombre': companyController.text.trim(),
       if (legalNameController.text.trim().isNotEmpty)
@@ -1161,8 +1130,8 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
         'Profesional' => 'PROFESIONAL',
         _ => 'PRODUCTOR',
       },
-      'usuarioNombre': administratorName.first,
-      'usuarioApellido': administratorName.skip(1).join(' '),
+      'usuarioNombre': nombreController.text.trim(),
+      'usuarioApellido': apellidoController.text.trim(),
       'usuarioCorreo': emailController.text.trim().toLowerCase(),
       'usuarioContrasena': passwordController.text,
       if (phoneController.text.trim().isNotEmpty)
@@ -1172,12 +1141,9 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
 
   Future<void> submit() async {
     FocusScope.of(context).unfocus();
-    setState(() => showAcceptedError = !accepted);
-    if (!formKey.currentState!.validate() || !accepted) return;
+    if (!formKey.currentState!.validate()) return;
     if (otpRequested && !RegExp(r'^\d{6}$').hasMatch(otpController.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('El código debe tener 6 dígitos.')),
-      );
+      mostrarAlertaError(context, 'El código debe tener 6 dígitos.');
       return;
     }
 
@@ -1191,12 +1157,11 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
           options: Options(extra: {'skipAuthRefresh': true}),
         );
         if (!mounted) return;
-        setState(() => otpRequested = true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enviamos un código de verificación a tu correo.'),
-          ),
-        );
+        setState(() {
+          otpRequested = true;
+          paso = 3;
+        });
+        mostrarExito(context, 'Enviamos un código de verificación a tu correo.');
       } else {
         final response = await apiClient.dio.post<Map<String, dynamic>>(
           'empresas/registro/confirmar',
@@ -1230,15 +1195,11 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
     } on DioException catch (error) {
       if (mounted) {
         final apiError = ApiException.fromDio(error);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(apiError.message)));
+        mostrarAlertaError(context, apiError.message);
       }
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     } finally {
       if (mounted) setState(() => isSubmitting = false);
@@ -1258,7 +1219,7 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Registro empresarial',
+              paso == 2 ? 'Selecciona un plan' : 'Registro empresarial',
               textAlign: TextAlign.center,
               style: Theme.of(
                 context,
@@ -1266,29 +1227,43 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
             ),
             const SizedBox(height: 7),
             Text(
-              otpRequested
-                  ? 'Ingresa el código enviado para confirmar tu correo.'
-                  : 'Crea la cuenta de tu empresa y verifica el correo del administrador.',
+              switch (paso) {
+                2 => 'Elige el plan que mejor se adapte a tu empresa.',
+                3 => 'Ingresa el código enviado para confirmar tu correo.',
+                _ =>
+                  'Crea la cuenta de tu empresa y verifica el correo del administrador.',
+              },
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 24),
-            const _AccessFormSection('Administrador'),
+            if (paso == 1) ...[
+              const _AccessFormSection('Administrador'),
             TextFormField(
-              controller: nameController,
+              controller: nombreController,
               textCapitalization: TextCapitalization.words,
-              autofillHints: const [AutofillHints.name],
-              decoration: const InputDecoration(labelText: 'Nombre y apellido'),
+              autofillHints: const [AutofillHints.givenName],
+              decoration: const InputDecoration(labelText: 'Nombre'),
               validator: (value) {
-                final parts = (value ?? '').trim().split(RegExp(r'\s+'));
-                if (parts.length < 2 ||
-                    parts.first.length < 2 ||
-                    parts.skip(1).join(' ').length < 2) {
-                  return 'Escribe al menos nombre y apellido.';
+                final nombre = (value ?? '').trim();
+                if (nombre.length < 2) return 'Escribe tu nombre.';
+                if (nombre.length > 80) {
+                  return 'El nombre debe tener máximo 80 caracteres.';
                 }
-                if (parts.first.length > 80 ||
-                    parts.skip(1).join(' ').length > 80) {
-                  return 'El nombre y apellido deben tener máximo 80 caracteres cada uno.';
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: apellidoController,
+              textCapitalization: TextCapitalization.words,
+              autofillHints: const [AutofillHints.familyName],
+              decoration: const InputDecoration(labelText: 'Apellido'),
+              validator: (value) {
+                final apellido = (value ?? '').trim();
+                if (apellido.length < 2) return 'Escribe tu apellido.';
+                if (apellido.length > 80) {
+                  return 'El apellido debe tener máximo 80 caracteres.';
                 }
                 return null;
               },
@@ -1399,22 +1374,40 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
                 labelText: 'Dirección de la empresa (opcional)',
               ),
             ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: plan,
-              decoration: const InputDecoration(labelText: 'Plan'),
-              items: const [
-                DropdownMenuItem(value: 'Básico', child: Text('Básico')),
-                DropdownMenuItem(value: 'Productor', child: Text('Productor')),
-                DropdownMenuItem(
-                  value: 'Profesional',
-                  child: Text('Profesional'),
-                ),
-              ],
-              onChanged: (value) => setState(() => plan = value ?? plan),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: () {
+                FocusScope.of(context).unfocus();
+                if (formKey.currentState!.validate()) {
+                  setState(() => paso = 2);
+                }
+              },
+              child: const Text('Siguiente'),
             ),
-            if (otpRequested) ...[
-              const SizedBox(height: 16),
+            ],
+            if (paso == 2) ...[
+              _PlanSelector(
+                plan: plan,
+                onSelected: (nombre) => setState(() => plan = nombre),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: plan.isEmpty || isSubmitting ? null : submit,
+                child:
+                    isSubmitting
+                        ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Text('Seleccionar plan'),
+              ),
+              TextButton(
+                onPressed: () => setState(() => paso = 1),
+                child: const Text('Atrás'),
+              ),
+            ],
+            if (paso == 3) ...[
               TextFormField(
                 controller: otpController,
                 keyboardType: TextInputType.number,
@@ -1425,52 +1418,25 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
                   counterText: '',
                 ),
                 validator: (value) {
-                  if (otpRequested &&
-                      !RegExp(r'^\d{6}$').hasMatch(value?.trim() ?? '')) {
+                  if (!RegExp(r'^\d{6}$').hasMatch(value?.trim() ?? '')) {
                     return 'Ingresa los 6 dígitos enviados por correo.';
                   }
                   return null;
                 },
               ),
-            ],
-            const SizedBox(height: 12),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: accepted,
-              onChanged:
-                  (value) => setState(() {
-                    accepted = value ?? false;
-                    showAcceptedError = false;
-                  }),
-              title: const Text(
-                'Acepto continuar con el plan seleccionado.',
-                style: TextStyle(fontSize: 12),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: isSubmitting ? null : submit,
+                child:
+                    isSubmitting
+                        ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Text('Verificar y crear cuenta'),
               ),
-              subtitle:
-                  showAcceptedError
-                      ? const Text(
-                        'Debes aceptar el plan para continuar.',
-                        style: TextStyle(color: AppColors.red),
-                      )
-                      : null,
-            ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: isSubmitting ? null : submit,
-              child:
-                  isSubmitting
-                      ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                      : Text(
-                        otpRequested
-                            ? 'Verificar y crear cuenta'
-                            : 'Enviar código',
-                      ),
-            ),
+            ],
             const SizedBox(height: 12),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -1487,6 +1453,215 @@ class _CompanyFormScreenState extends State<CompanyFormScreen> {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Selector de plan para el paso 2 del registro: tres tarjetas con las
+/// características de cada plan y colores distintos por plan.
+class _PlanSelector extends StatelessWidget {
+  const _PlanSelector({required this.plan, required this.onSelected});
+
+  final String plan;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PlanCard(
+          nombre: 'Básico',
+          precio: r'$149',
+          color: const Color(0xFFD98324),
+          pruebaGratis: true,
+          seleccionado: plan == 'Básico',
+          onTap: () => onSelected('Básico'),
+          features: const [
+            '1 usuario (Administrador)',
+            'Hasta 2 parcelas en 1 predio',
+            'Registro diario de actividades, gastos, cosechas, mermas y ventas',
+            'Cálculo automático de ganancia acumulada, margen y costo por kilo',
+            'Tablero principal de indicadores',
+            '1 reporte ejecutivo descargable en PDF por ciclo',
+          ],
+        ),
+        _PlanCard(
+          nombre: 'Productor',
+          precio: r'$399',
+          color: const Color(0xFF2B9964),
+          pruebaGratis: false,
+          seleccionado: plan == 'Productor',
+          onTap: () => onSelected('Productor'),
+          features: const [
+            'Hasta 5 usuarios',
+            'Hasta 10 parcelas',
+            'Control de 3 roles (Administrador, Capturista y Contador)',
+            'Todo lo incluido en el Plan Básico',
+            'Alertas automáticas (gastos atípicos y cuentas por cobrar vencidas)',
+            'Comparativo de rentabilidad entre ciclos y parcelas',
+            'Reportes ejecutivos ilimitados en PDF y Excel',
+          ],
+        ),
+        _PlanCard(
+          nombre: 'Profesional',
+          precio: r'$899',
+          color: const Color(0xFF4662A8),
+          pruebaGratis: false,
+          seleccionado: plan == 'Profesional',
+          onTap: () => onSelected('Profesional'),
+          features: const [
+            'Usuarios ilimitados',
+            'Parcelas ilimitadas',
+            'Gestión de múltiples predios o ranchos',
+            'Todo lo incluido en el Plan Productor',
+            'Trazabilidad completa por lote de cosecha y venta',
+            'Acceso total a la bitácora de auditoría y movimientos del equipo',
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.nombre,
+    required this.precio,
+    required this.color,
+    required this.features,
+    required this.pruebaGratis,
+    required this.seleccionado,
+    required this.onTap,
+  });
+
+  final String nombre;
+  final String precio;
+  final Color color;
+  final List<String> features;
+  final bool pruebaGratis;
+  final bool seleccionado;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color:
+                seleccionado ? color.withValues(alpha: .07) : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: seleccionado ? color : AppColors.border,
+              width: seleccionado ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Plan $nombre',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    seleccionado
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_off_rounded,
+                    color: seleccionado ? color : AppColors.border,
+                    size: 24,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    precio,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'MXN / mes',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.secondaryInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (pruebaGratis) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.red,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    '30 días de prueba gratis',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              const SizedBox(height: 10),
+              for (final feature in features)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.check_rounded, size: 17, color: color),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          feature,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1579,27 +1754,34 @@ class MainTabShell extends StatelessWidget {
         child: ClipRRect(
           clipBehavior: Clip.antiAlias,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-          child: NavigationBar(
-            selectedIndex: selected,
-            destinations: [
-              for (final item in destinations)
-                NavigationDestination(
-                  icon:
-                      item.$1 == 'records'
-                          ? Badge(
-                            label: Text('${store.records.length}'),
-                            child: AppGlyph(item.$3, size: 28),
-                          )
-                          : AppGlyph(item.$3, size: 28),
-                  label: item.$2,
-                ),
-            ],
-            onDestinationSelected: (index) {
-              final target = destinations[index].$4;
-              if (target != currentPath) {
-                context.go(target);
-              }
-            },
+          child: ColoredBox(
+            color: AppColors.navigationGreen,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: NavigationBar(
+                animationDuration: const Duration(milliseconds: 420),
+                selectedIndex: selected,
+                destinations: [
+                  for (final item in destinations)
+                    NavigationDestination(
+                      icon:
+                          item.$1 == 'records'
+                              ? Badge(
+                                label: Text('${store.records.length}'),
+                                child: AppGlyph(item.$3, size: 28),
+                              )
+                              : AppGlyph(item.$3, size: 28),
+                      label: item.$2,
+                    ),
+                ],
+                onDestinationSelected: (index) {
+                  final target = destinations[index].$4;
+                  if (target != currentPath) {
+                    context.go(target);
+                  }
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -1675,25 +1857,34 @@ class AppShell extends StatelessWidget {
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(18),
                   ),
-                  child: NavigationBar(
-                    selectedIndex: selected,
-                    destinations: [
-                      for (final item in destinations)
-                        NavigationDestination(
-                          icon:
-                              item.$1 == 'records'
-                                  ? Badge(
-                                    label: Text(
-                                      '${context.watch<AppStore>().records.length}',
-                                    ),
-                                    child: AppGlyph(item.$3, size: 28),
-                                  )
-                                  : AppGlyph(item.$3, size: 28),
-                          label: item.$2,
+                  child: ColoredBox(
+                    color: AppColors.navigationGreen,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: NavigationBar(
+                        animationDuration: const Duration(
+                          milliseconds: 420,
                         ),
-                    ],
-                    onDestinationSelected:
-                        (index) => context.go(destinations[index].$4),
+                        selectedIndex: selected,
+                        destinations: [
+                          for (final item in destinations)
+                            NavigationDestination(
+                              icon:
+                                  item.$1 == 'records'
+                                      ? Badge(
+                                        label: Text(
+                                          '${context.watch<AppStore>().records.length}',
+                                        ),
+                                        child: AppGlyph(item.$3, size: 28),
+                                      )
+                                      : AppGlyph(item.$3, size: 28),
+                              label: item.$2,
+                            ),
+                        ],
+                        onDestinationSelected:
+                            (index) => context.go(destinations[index].$4),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1768,11 +1959,7 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          Text(
-            'Datos de ${store.currentUser.email}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           HeroCard(
             eyebrow: 'Ganancia acumulada',
             value: money.format(income - cost),
@@ -2705,23 +2892,17 @@ Future<void> _deleteRecentRecord(
     final path = record.resourcePath;
     final id = record.id;
     if (path == null || id == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo identificar el registro.')),
-      );
+      mostrarAlertaError(context, 'No se pudo identificar el registro.');
       return;
     }
     try {
       await store.deleteResource('$path/$id');
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${record.kind} eliminado correctamente.')),
-        );
+        mostrarExito(context, '${record.kind} eliminado correctamente.');
       }
     } on ApiException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     }
     return;
@@ -3160,14 +3341,10 @@ Future<void> _executeCycleTransition(
   try {
     await store.transitionCycle(cycle.id, action);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(successMessage)));
+    mostrarExito(context, successMessage);
   } on ApiException catch (error) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(error.message)));
+    mostrarAlertaError(context, error.message);
   }
 }
 
@@ -3324,25 +3501,11 @@ Future<void> _editCycleSheet(
                                           if (!sheetContext.mounted) return;
                                           Navigator.pop(sheetContext);
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Datos del ciclo actualizados.',
-                                                ),
-                                              ),
-                                            );
+                                            mostrarExito(context, 'Datos guardados con éxito.');
                                           }
                                         } on ApiException catch (error) {
                                           if (sheetContext.mounted) {
-                                            ScaffoldMessenger.of(
-                                              sheetContext,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(error.message),
-                                              ),
-                                            );
+                                              mostrarAlertaError(context, error.message);
                                           }
                                         } finally {
                                           if (sheetContext.mounted) {
@@ -4830,26 +4993,15 @@ class SaleDetailScreen extends StatelessWidget {
                                     try {
                                       await store.cancelSale(sale);
                                       if (!context.mounted) return;
-                                      final messenger = ScaffoldMessenger.of(
-                                        context,
-                                      );
                                       context.pop();
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            store.dataError == null
-                                                ? 'Venta cancelada en el servidor.'
-                                                : 'La venta se canceló, pero no se pudo actualizar la información: ${store.dataError}',
-                                          ),
-                                        ),
-                                      );
+                                      if (store.dataError == null) {
+                                        mostrarExito(context, 'Venta cancelada en el servidor.');
+                                      } else {
+                                        mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+                                      }
                                     } on ApiException catch (error) {
                                       if (!context.mounted) return;
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(content: Text(error.message)),
-                                      );
+                                      mostrarAlertaError(context, error.message);
                                     }
                                   },
                                   child: const Text('Cancelar venta'),
@@ -5029,20 +5181,14 @@ class _SalePaymentHistoryState extends State<_SalePaymentHistory> {
     try {
       await widget.store.annulPayment(id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.store.dataError == null
-                ? 'Cobro anulado correctamente.'
-                : 'Se anuló, pero no se pudo actualizar la información: ${widget.store.dataError}',
-          ),
-        ),
-      );
+      if (widget.store.dataError == null) {
+        mostrarExito(context, 'Cobro anulado correctamente.');
+      } else {
+        mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+      }
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     }
   }
@@ -6205,20 +6351,10 @@ Future<void> _toggleUser(
   try {
     await store.toggleUser(user);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          store.isAuthenticated
-              ? 'Estado del usuario actualizado en el servidor.'
-              : 'Estado del usuario actualizado.',
-        ),
-      ),
-    );
+    mostrarExito(context, store.isAuthenticated ? 'Datos guardados con éxito.' : 'Estado del usuario actualizado.');
   } on ApiException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      mostrarAlertaError(context, error.message);
     }
   }
 }
@@ -7022,9 +7158,7 @@ Future<void> _deleteExpenseCategory(
   final categoryId = int.tryParse('$id');
   if (categoryId == null) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo identificar la categoría.')),
-      );
+      mostrarAlertaError(context, 'No se pudo identificar la categoría.');
     }
     return;
   }
@@ -7050,21 +7184,15 @@ Future<void> _deleteExpenseCategory(
   try {
     await store.deleteResource('catalogos/categorias-gasto/$categoryId');
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            store.dataError == null
-                ? 'Categoría eliminada.'
-                : 'Categoría eliminada, pero no se pudo actualizar: ${store.dataError}',
-          ),
-        ),
-      );
+      if (store.dataError == null) {
+        mostrarExito(context, 'Categoría eliminada.');
+      } else {
+        mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+      }
     }
   } on ApiException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      mostrarAlertaError(context, error.message);
     }
   }
 }
@@ -7234,21 +7362,15 @@ Future<void> _createExpenseCategory(
         },
       );
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              store.dataError == null
-                  ? 'Categoría guardada en el servidor.'
-                  : 'Categoría guardada, pero no se pudo refrescar: ${store.dataError}',
-            ),
-          ),
-        );
+        if (store.dataError == null) {
+          mostrarExito(context, 'Datos guardados con éxito.');
+        } else {
+          mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+        }
       }
     } on ApiException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     }
   }
@@ -7378,16 +7500,12 @@ class _CropsModule extends StatelessWidget {
                 try {
                   await store.deleteResource('catalogos/cultivos/$id');
                   if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Cultivo eliminado')),
-                  );
+                  mostrarExito(context, 'Cultivo eliminado');
                 } catch (error) {
                   if (!context.mounted) return;
                   final msg =
                       error is ApiException ? error.message : '$error';
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(msg)));
+                      mostrarAlertaError(context, msg);
                 }
               },
               onDeleteVariety: (id, name) async {
@@ -7415,16 +7533,12 @@ class _CropsModule extends StatelessWidget {
                 try {
                   await store.deleteResource('catalogos/variedades/$id');
                   if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Variedad eliminada')),
-                  );
+                  mostrarExito(context, 'Variedad eliminada');
                 } catch (error) {
                   if (!context.mounted) return;
                   final msg =
                       error is ApiException ? error.message : '$error';
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(msg)));
+                      mostrarAlertaError(context, msg);
                 }
               },
             ),
@@ -7662,11 +7776,8 @@ class _CreateCropSheetState extends State<_CreateCropSheet> {
           createdVars is List && createdVars.isNotEmpty && createdVars.first is Map
               ? '${(createdVars.first as Map)['id'] ?? ''}'
               : '';
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, createdVarId.isEmpty ? null : createdVarId);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Cultivo y variedad registrados')),
-      );
+      mostrarExito(context, 'Cultivo y variedad registrados');
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -7896,11 +8007,8 @@ class _CreateVarietySheetState extends State<_CreateVarietySheet> {
       );
       if (!mounted) return;
       final createdVarId = '${created['id'] ?? ''}';
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, createdVarId.isEmpty ? null : createdVarId);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Variedad registrada')),
-      );
+      mostrarExito(context, 'Variedad registrada');
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -8891,21 +8999,15 @@ Future<void> _editCompany(
         },
       );
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              store.dataError == null
-                  ? 'Empresa actualizada.'
-                  : 'Empresa actualizada, pero no se pudo refrescar: ${store.dataError}',
-            ),
-          ),
-        );
+        if (store.dataError == null) {
+          mostrarExito(context, 'Datos guardados con éxito.');
+        } else {
+          mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+        }
       }
     } on ApiException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     }
   }
@@ -9071,14 +9173,7 @@ Future<void> _editProfile(
                             child: FilledButton.icon(
                               onPressed: () async {
                                 if (!formKey.currentState!.validate()) {
-                                  ScaffoldMessenger.of(sheetContext)
-                                      .showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Revisa los campos marcados en rojo antes de guardar.',
-                                      ),
-                                    ),
-                                  );
+                                  mostrarAlertaError(context, 'Revisa los campos marcados en rojo antes de guardar.');
                                   return;
                                 }
                                 final nameParts = name.text.trim().split(
@@ -9116,23 +9211,15 @@ Future<void> _editProfile(
                                   Navigator.pop(sheetContext);
                                   if (context.mounted &&
                                       store.isAuthenticated) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          store.dataError == null
-                                              ? 'Perfil actualizado correctamente.'
-                                              : 'Perfil actualizado, pero no se pudo refrescar: ${store.dataError}',
-                                        ),
-                                      ),
-                                    );
+                                        if (store.dataError == null) {
+                                          mostrarExito(context, 'Datos guardados con éxito.');
+                                        } else {
+                                          mostrarAlertaError(context, 'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.');
+                                        }
                                   }
                                 } on ApiException catch (error) {
                                   if (sheetContext.mounted) {
-                                    ScaffoldMessenger.of(
-                                      sheetContext,
-                                    ).showSnackBar(
-                                      SnackBar(content: Text(error.message)),
-                                    );
+                                      mostrarAlertaError(context, error.message);
                                   }
                                 }
                               },
@@ -9328,15 +9415,7 @@ Future<void> _changePassword(BuildContext context) async {
                                         : () async {
                                           if (!formKey.currentState!
                                               .validate()) {
-                                            ScaffoldMessenger.of(
-                                              sheetContext,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Completa todos los campos de contraseña correctamente.',
-                                                ),
-                                              ),
-                                            );
+                                              mostrarAlertaError(context, 'Completa todos los campos de contraseña correctamente.');
                                             return;
                                           }
                                           final confirmed = await showDialog<
@@ -9401,41 +9480,15 @@ Future<void> _changePassword(BuildContext context) async {
                                               if (isBackendSession) {
                                                 pageContext.go('/login');
                                               }
-                                              ScaffoldMessenger.of(
-                                                pageContext,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    isBackendSession
-                                                        ? 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.'
-                                                        : 'Contraseña actualizada correctamente.',
-                                                  ),
-                                                ),
-                                              );
+                                                mostrarExito(context, isBackendSession ? 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.' : 'Contraseña actualizada correctamente.');
                                             }
                                           } on DioException catch (error) {
                                             if (sheetContext.mounted) {
-                                              ScaffoldMessenger.of(
-                                                sheetContext,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    ApiException.fromDio(
-                                                      error,
-                                                    ).message,
-                                                  ),
-                                                ),
-                                              );
+                                                mostrarAlertaError(context, ApiException.fromDio( error, ).message);
                                             }
                                           } on ApiException catch (error) {
                                             if (sheetContext.mounted) {
-                                              ScaffoldMessenger.of(
-                                                sheetContext,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(error.message),
-                                                ),
-                                              );
+                                                mostrarAlertaError(context, error.message);
                                             }
                                           } finally {
                                             if (sheetContext.mounted) {

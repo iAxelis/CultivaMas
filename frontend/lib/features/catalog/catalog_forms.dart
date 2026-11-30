@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/alerts.dart';
 import '../../core/theme.dart';
 import '../../core/validation.dart';
 import '../../core/widgets.dart';
@@ -198,13 +199,10 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
                       hasUserQuota,
                     );
                     if (!isValid || message != null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            message ??
-                                'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
-                          ),
-                        ),
+                      mostrarAlertaError(
+                        context,
+                        message ??
+                            'Faltan datos obligatorios o hay campos por corregir. Revisa los recuadros marcados en rojo.',
                       );
                       return;
                     }
@@ -393,7 +391,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
                         ? 'Usa latitud, longitud con coordenadas válidas.'
                         : null,
             decoration: InputDecoration(
-              hintText: '17.0466, -96.6360',
+              hintText: 'Ej. 17.0466, -96.6360',
               errorText:
                   coordinates.text.trim().isNotEmpty &&
                           _coordinateValues == null
@@ -504,7 +502,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
                         ? 'Usa latitud, longitud con coordenadas válidas.'
                         : null,
             decoration: InputDecoration(
-              hintText: '17.0466, -96.6360',
+              hintText: 'Ej. 17.0466, -96.6360',
               errorText:
                   coordinates.text.trim().isNotEmpty &&
                           _coordinateValues == null
@@ -588,7 +586,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             onChanged: (_) => setState(() {}),
             readOnly: _isEditing,
             keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(hintText: 'usuario@rancho.mx'),
+            decoration: const InputDecoration(hintText: 'Ej. usuario@rancho.mx'),
             validator: (value) => validateEmailAddress(value, required: true),
           ),
         ),
@@ -633,7 +631,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             keyboardType: TextInputType.phone,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             maxLength: 10,
-            decoration: const InputDecoration(hintText: '9511234567'),
+            decoration: const InputDecoration(hintText: 'Ej. 9511234567'),
             validator: validatePhoneNumber,
           ),
         ),
@@ -704,7 +702,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
               keyboardType: TextInputType.phone,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               maxLength: 10,
-              decoration: const InputDecoration(hintText: '9515550142'),
+              decoration: const InputDecoration(hintText: 'Ej. 9515550142'),
               validator: validatePhoneNumber,
             ),
           );
@@ -714,7 +712,7 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
             child: TextFormField(
               controller: email,
               keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(hintText: 'correo@empresa.mx'),
+              decoration: const InputDecoration(hintText: 'Ej. correo@empresa.mx'),
               validator: validateEmailAddress,
             ),
           );
@@ -1046,27 +1044,18 @@ class _CatalogFormScreenState extends State<CatalogFormScreen> {
           );
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            store.isAuthenticated
-                ? store.dataError == null
-                    ? _isEditing
-                        ? 'Cambios guardados en el servidor.'
-                        : 'Registro guardado en el servidor.'
-                    : 'Se guardó, pero no se pudo actualizar la información: ${store.dataError}'
-                : _isEditing
-                ? 'Cambios guardados.'
-                : 'Registro guardado en memoria.',
-          ),
-        ),
-      );
+      if (!store.isAuthenticated || store.dataError == null) {
+        mostrarExito(context, 'Datos guardados con éxito.');
+      } else {
+        mostrarAlertaError(
+          context,
+          'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.',
+        );
+      }
       context.pop();
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     } finally {
       if (mounted) setState(() => isSaving = false);

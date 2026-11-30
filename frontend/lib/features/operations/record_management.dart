@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/alerts.dart';
 import '../../core/theme.dart';
 import '../../core/validation.dart';
 import '../../core/widgets.dart';
@@ -1198,21 +1199,16 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Revisa los campos marcados en rojo antes de guardar los cambios.',
-          ),
-        ),
+      mostrarAlertaError(
+        context,
+        'Revisa los campos marcados en rojo antes de guardar los cambios.',
       );
       return;
     }
     final path = widget.record.resourcePath;
     final id = widget.record.id;
     if (path == null || id == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo identificar el registro.')),
-      );
+      mostrarAlertaError(context, 'No se pudo identificar el registro.');
       return;
     }
     final body = <String, Object?>{
@@ -1239,10 +1235,9 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
       } else {
         final total = _expenseTotal;
         if (total <= 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('El total del gasto debe ser mayor que cero.'),
-            ),
+          mostrarAlertaError(
+            context,
+            'El total del gasto debe ser mayor que cero.',
           );
           return;
         }
@@ -1280,19 +1275,18 @@ class _RecordEditSheetState extends State<_RecordEditSheet> {
     try {
       await widget.store.updateResource('$path/$id', body: body);
       if (!mounted) return;
-      final message =
-          widget.store.dataError == null
-              ? 'Cambios guardados correctamente.'
-              : 'Se guardó, pero no se pudo actualizar la información: ${widget.store.dataError}';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      if (widget.store.dataError == null) {
+        mostrarExito(context, 'Datos guardados con éxito.');
+      } else {
+        mostrarAlertaError(
+          context,
+          'Los datos se guardaron, pero no se pudieron sincronizar con el servidor.',
+        );
+      }
       Navigator.pop(context);
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        mostrarAlertaError(context, error.message);
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -1573,10 +1567,9 @@ class _AttachmentsSheetState extends State<_AttachmentsSheet> {
         );
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Archivo guardado en Descargas ($name.$extension).'),
-          ),
+        mostrarExito(
+          context,
+          'Archivo guardado en Descargas ($name.$extension).',
         );
       }
     } on ApiException catch (error) {
@@ -1623,9 +1616,7 @@ class _AttachmentsSheetState extends State<_AttachmentsSheet> {
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    mostrarAlertaError(context, message);
   }
 
   String _sizeLabel(Object? value) {
