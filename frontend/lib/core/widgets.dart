@@ -436,8 +436,8 @@ class DatePickerField extends StatelessWidget {
         final current = _currentDate;
         final selected = await showDatePicker(
           context: context,
-          initialDate: current ?? today,
-          firstDate: DateTime(1900),
+          initialDate: current != null && current.year >= 2000 ? current : today,
+          firstDate: DateTime(2000),
           lastDate: DateTime(2200),
         );
         if (selected != null) {
