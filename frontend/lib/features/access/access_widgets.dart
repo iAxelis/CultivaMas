@@ -117,10 +117,21 @@ class AccessBrand extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: compact ? 92 : 128,
-            height: compact ? 92 : 128,
+            width: compact ? 112 : 144,
+            height: compact ? 112 : 144,
             alignment: Alignment.center,
-            padding: EdgeInsets.all(compact ? 9 : 12),
+            padding: EdgeInsets.all(compact ? 18 : 22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.darkGreen.withValues(alpha: .24),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
             child: Center(
               child: Transform.translate(
                 offset: Offset(logoOffsetX, 0),

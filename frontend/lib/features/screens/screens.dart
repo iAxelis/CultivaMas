@@ -1521,6 +1521,92 @@ class _AccessFormSection extends StatelessWidget {
   }
 }
 
+List<(String, String, AppGlyphType, String)> _destinationsForRole(
+  UserRole role,
+) => switch (role) {
+  UserRole.admin => const [
+    ('home', 'Tablero', AppGlyphType.dashboard, '/home'),
+    ('cycles', 'Ciclos', AppGlyphType.sprout, '/cycles'),
+    ('capture', 'Capturar', AppGlyphType.add, '/capture'),
+    ('more', 'Más', AppGlyphType.more, '/more'),
+  ],
+  UserRole.capturista => const [
+    ('capture', 'Capturar', AppGlyphType.add, '/capture'),
+    ('cycles', 'Mis ciclos', AppGlyphType.sprout, '/cycles'),
+    ('records', 'Bitácora', AppGlyphType.records, '/records'),
+    ('more', 'Más', AppGlyphType.more, '/more'),
+  ],
+  UserRole.contador => const [
+    ('home', 'Finanzas', AppGlyphType.chart, '/home'),
+    ('sales', 'Ventas', AppGlyphType.sales, '/sales'),
+    ('cycles', 'Ciclos', AppGlyphType.sprout, '/cycles'),
+    ('more', 'Más', AppGlyphType.more, '/more'),
+  ],
+};
+
+class TabShellScope extends InheritedWidget {
+  const TabShellScope({required super.child, super.key});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TabShellScope>() != null;
+
+  @override
+  bool updateShouldNotify(covariant TabShellScope oldWidget) => false;
+}
+
+class MainTabShell extends StatelessWidget {
+  const MainTabShell({
+    required this.currentPath,
+    required this.child,
+    super.key,
+  });
+
+  final String currentPath;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
+    final destinations = _destinationsForRole(store.role);
+    final selected = math.max(
+      0,
+      destinations.indexWhere((item) => item.$4 == currentPath),
+    );
+    return Scaffold(
+      body: TabShellScope(child: child),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: ClipRRect(
+          clipBehavior: Clip.antiAlias,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          child: NavigationBar(
+            selectedIndex: selected,
+            destinations: [
+              for (final item in destinations)
+                NavigationDestination(
+                  icon:
+                      item.$1 == 'records'
+                          ? Badge(
+                            label: Text('${store.records.length}'),
+                            child: AppGlyph(item.$3, size: 28),
+                          )
+                          : AppGlyph(item.$3, size: 28),
+                  label: item.$2,
+                ),
+            ],
+            onDestinationSelected: (index) {
+              final target = destinations[index].$4;
+              if (target != currentPath) {
+                context.go(target);
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AppShell extends StatelessWidget {
   const AppShell({
     required this.title,
@@ -1539,26 +1625,8 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final role = store.role;
-    final destinations = switch (role) {
-      UserRole.admin => const [
-        ('home', 'Tablero', AppGlyphType.dashboard, '/home'),
-        ('cycles', 'Ciclos', AppGlyphType.sprout, '/cycles'),
-        ('capture', 'Capturar', AppGlyphType.add, '/capture'),
-        ('more', 'Más', AppGlyphType.more, '/more'),
-      ],
-      UserRole.capturista => const [
-        ('capture', 'Capturar', AppGlyphType.add, '/capture'),
-        ('cycles', 'Mis ciclos', AppGlyphType.sprout, '/cycles'),
-        ('records', 'Bitácora', AppGlyphType.records, '/records'),
-        ('more', 'Más', AppGlyphType.more, '/more'),
-      ],
-      UserRole.contador => const [
-        ('home', 'Finanzas', AppGlyphType.chart, '/home'),
-        ('sales', 'Ventas', AppGlyphType.sales, '/sales'),
-        ('cycles', 'Ciclos', AppGlyphType.sprout, '/cycles'),
-        ('more', 'Más', AppGlyphType.more, '/more'),
-      ],
-    };
+    final hasPersistentNav = TabShellScope.of(context);
+    final destinations = _destinationsForRole(role);
     final selected = math.max(
       0,
       destinations.indexWhere((item) => item.$1 == current),
@@ -1597,33 +1665,38 @@ class AppShell extends StatelessWidget {
       ),
       body: body,
       floatingActionButton: floatingActionButton,
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: ClipRRect(
-          clipBehavior: Clip.antiAlias,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-          child: NavigationBar(
-            selectedIndex: selected,
-            destinations: [
-              for (final item in destinations)
-                NavigationDestination(
-                  icon:
-                      item.$1 == 'records'
-                          ? Badge(
-                            label: Text(
-                              '${context.watch<AppStore>().records.length}',
-                            ),
-                            child: AppGlyph(item.$3, size: 28),
-                          )
-                          : AppGlyph(item.$3, size: 28),
-                  label: item.$2,
+      bottomNavigationBar:
+          hasPersistentNav
+              ? null
+              : SafeArea(
+                top: false,
+                child: ClipRRect(
+                  clipBehavior: Clip.antiAlias,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(18),
+                  ),
+                  child: NavigationBar(
+                    selectedIndex: selected,
+                    destinations: [
+                      for (final item in destinations)
+                        NavigationDestination(
+                          icon:
+                              item.$1 == 'records'
+                                  ? Badge(
+                                    label: Text(
+                                      '${context.watch<AppStore>().records.length}',
+                                    ),
+                                    child: AppGlyph(item.$3, size: 28),
+                                  )
+                                  : AppGlyph(item.$3, size: 28),
+                          label: item.$2,
+                        ),
+                    ],
+                    onDestinationSelected:
+                        (index) => context.go(destinations[index].$4),
+                  ),
                 ),
-            ],
-            onDestinationSelected:
-                (index) => context.go(destinations[index].$4),
-          ),
-        ),
-      ),
+              ),
     );
   }
 }
@@ -5350,6 +5423,14 @@ class ModuleScreen extends StatelessWidget {
     }
     return Scaffold(
       appBar: AppBar(title: Text(titles[slug] ?? 'Módulo')),
+      floatingActionButton:
+          slug == 'cultivos' && store.role == UserRole.admin
+              ? FloatingActionButton.extended(
+                onPressed: () => showCreateCropSheet(context, store),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Nuevo cultivo'),
+              )
+              : null,
       body: SafeArea(bottom: true, child: _moduleBody(context)),
     );
   }
@@ -6345,101 +6426,191 @@ class _AlertsModuleState extends State<_AlertsModule> {
           );
       }
 
+      void openAlertDetails() {
+        showDialog<void>(
+          context: context,
+          builder:
+              (dialogContext) => AlertDialog(
+                title: Text(alert.title),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      StatusPill(alert.severity, tone),
+                      const SizedBox(height: 12),
+                      Text(alert.detail),
+                      if (alert.observed?.isNotEmpty ?? false) ...[
+                        const SizedBox(height: 16),
+                        _AlertDetailRow(
+                          label: 'Valor observado',
+                          value: alert.observed!,
+                        ),
+                      ],
+                      if (alert.threshold?.isNotEmpty ?? false) ...[
+                        const SizedBox(height: 8),
+                        _AlertDetailRow(
+                          label: 'Umbral de referencia',
+                          value: alert.threshold!,
+                        ),
+                      ],
+                      if ((alert.referenceType?.isNotEmpty ?? false) ||
+                          (alert.referenceId?.isNotEmpty ?? false)) ...[
+                        const SizedBox(height: 8),
+                        _AlertDetailRow(
+                          label: 'Registro relacionado',
+                          value: [
+                            if (alert.referenceType?.isNotEmpty ?? false)
+                              alert.referenceType!,
+                            if (alert.referenceId?.isNotEmpty ?? false)
+                              '#${alert.referenceId}',
+                          ].join(' '),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cerrar'),
+                  ),
+                ],
+              ),
+        );
+      }
+
+      final alertIcon = switch (alert.severity) {
+        'Alta' => Icons.error_outline_rounded,
+        'Media' => Icons.warning_amber_rounded,
+        _ => Icons.info_outline_rounded,
+      };
+      final refLabel = [
+        if (alert.referenceType?.isNotEmpty ?? false) alert.referenceType!,
+        if (alert.referenceId?.isNotEmpty ?? false) '#${alert.referenceId}',
+      ].join(' ');
+      final hasMetrics =
+          (alert.observed?.isNotEmpty ?? false) ||
+          (alert.threshold?.isNotEmpty ?? false);
+
       final card = Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.warning_rounded, color: tone),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: openAlertDetails,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      '${alert.title} · ${alert.severity}',
-                      style: Theme.of(context).textTheme.titleSmall,
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: tone.withValues(alpha: .12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(alertIcon, color: tone, size: 22),
                     ),
-                    const SizedBox(height: 6),
-                    Text(alert.detail),
-                    TextButton.icon(
-                      onPressed:
-                          () => showDialog<void>(
-                            context: context,
-                            builder:
-                                (dialogContext) => AlertDialog(
-                                  title: Text(alert.title),
-                                  content: SingleChildScrollView(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        StatusPill(alert.severity, tone),
-                                        const SizedBox(height: 12),
-                                        Text(alert.detail),
-                                        if (alert.observed?.isNotEmpty ??
-                                            false) ...[
-                                          const SizedBox(height: 16),
-                                          _AlertDetailRow(
-                                            label: 'Valor observado',
-                                            value: alert.observed!,
-                                          ),
-                                        ],
-                                        if (alert.threshold?.isNotEmpty ??
-                                            false) ...[
-                                          const SizedBox(height: 8),
-                                          _AlertDetailRow(
-                                            label: 'Umbral de referencia',
-                                            value: alert.threshold!,
-                                          ),
-                                        ],
-                                        if ((alert.referenceType?.isNotEmpty ??
-                                                false) ||
-                                            (alert.referenceId?.isNotEmpty ??
-                                                false)) ...[
-                                          const SizedBox(height: 8),
-                                          _AlertDetailRow(
-                                            label: 'Registro relacionado',
-                                            value: [
-                                              if (alert
-                                                      .referenceType
-                                                      ?.isNotEmpty ??
-                                                  false)
-                                                alert.referenceType!,
-                                              if (alert
-                                                      .referenceId
-                                                      ?.isNotEmpty ??
-                                                  false)
-                                                '#${alert.referenceId}',
-                                            ].join(' '),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed:
-                                          () => Navigator.pop(dialogContext),
-                                      child: const Text('Cerrar'),
-                                    ),
-                                  ],
-                                ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            alert.title,
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
-                      icon: const Icon(Icons.info_outline_rounded),
-                      label: const Text('Ver detalles'),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              StatusPill(alert.severity, tone, icon: alertIcon),
+                              if (refLabel.isNotEmpty)
+                                Text(
+                                  refLabel,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Quitar alerta',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: dismissAlert,
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: AppColors.secondaryInk,
+                      ),
                     ),
                   ],
                 ),
-              ),
-              IconButton(
-                tooltip: 'Quitar alerta',
-                onPressed: dismissAlert,
-                icon: const Icon(Icons.delete_outline_rounded),
-              ),
-            ],
+                const SizedBox(height: 12),
+                Text(
+                  alert.detail,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (hasMetrics) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.section,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Wrap(
+                      spacing: 20,
+                      runSpacing: 8,
+                      children: [
+                        if (alert.observed?.isNotEmpty ?? false)
+                          _AlertDetailRow(
+                            label: 'Observado',
+                            value: alert.observed!,
+                          ),
+                        if (alert.threshold?.isNotEmpty ?? false)
+                          _AlertDetailRow(
+                            label: 'Umbral',
+                            value: alert.threshold!,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Ver detalles',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                    const Spacer(),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: AppColors.tertiaryInk,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -7155,7 +7326,7 @@ class _CropsModule extends StatelessWidget {
     final crops = store.catalogs['crops'] ?? const <Map<String, dynamic>>[];
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, isAdmin ? 96 : 24),
       children: [
         InfoBanner(
           icon: Icons.grass_outlined,
@@ -7163,7 +7334,7 @@ class _CropsModule extends StatelessWidget {
           title: 'Catálogo de cultivos y variedades',
           text:
               isAdmin
-                  ? 'Consulta los cultivos base y registra los que siembra tu empresa junto con sus variedades.'
+                  ? 'Consulta tus cultivos, despliega cada tarjeta para agregar o revisar sus variedades, o registra un cultivo nuevo.'
                   : 'Catálogo de cultivos y variedades habilitados para los ciclos de tu empresa.',
         ),
         const SizedBox(height: 16),
@@ -7175,10 +7346,11 @@ class _CropsModule extends StatelessWidget {
               varieties: _varietiesForCrop(store, crop),
               canManage: isAdmin,
               onAddVariety: (cropId) {
-                showCreateCropOrVarietyDialog(
+                showCreateVarietySheet(
                   context,
                   store,
                   initialCropId: cropId,
+                  lockCrop: true,
                 );
               },
               onDeleteCrop: (id, name) async {
@@ -7257,14 +7429,6 @@ class _CropsModule extends StatelessWidget {
               },
             ),
           ),
-        if (isAdmin) ...[
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: () => showCreateCropOrVarietyDialog(context, store),
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Nuevo cultivo o variedad'),
-          ),
-        ],
       ],
     );
   }
@@ -7403,257 +7567,487 @@ class _CropCard extends StatelessWidget {
   }
 }
 
-Future<String?> showCreateCropOrVarietyDialog(
+Future<String?> showCreateCropSheet(
+  BuildContext context,
+  AppStore store,
+) async {
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (_) => _CreateCropSheet(store: store),
+  );
+}
+
+class _CreateCropSheet extends StatefulWidget {
+  const _CreateCropSheet({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_CreateCropSheet> createState() => _CreateCropSheetState();
+}
+
+class _CreateCropSheetState extends State<_CreateCropSheet> {
+  final _cropNameCtrl = TextEditingController();
+  final _varietyNameCtrl = TextEditingController();
+  final _durationCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  bool _isSaving = false;
+  String? _inlineError;
+
+  @override
+  void dispose() {
+    _cropNameCtrl.dispose();
+    _varietyNameCtrl.dispose();
+    _durationCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final cropName = _cropNameCtrl.text.trim();
+    final varietyName = _varietyNameCtrl.text.trim();
+    final durationText = _durationCtrl.text.trim();
+    final descText = _descCtrl.text.trim();
+
+    if (cropName.length < 2) {
+      setState(() {
+        _inlineError = 'Ingresa el nombre del cultivo (mínimo 2 caracteres).';
+      });
+      return;
+    }
+    if (varietyName.length < 2) {
+      setState(() {
+        _inlineError =
+            'Ingresa la variedad o semilla inicial (por ejemplo "Criollo" o "Estándar").';
+      });
+      return;
+    }
+    int? durationDays;
+    if (durationText.isNotEmpty) {
+      durationDays = int.tryParse(durationText);
+      if (durationDays == null || durationDays < 1 || durationDays > 3650) {
+        setState(() {
+          _inlineError = 'La duración debe ser un número entre 1 y 3650 días.';
+        });
+        return;
+      }
+    }
+
+    setState(() {
+      _isSaving = true;
+      _inlineError = null;
+    });
+
+    try {
+      final created = await widget.store.createResource(
+        'catalogos/cultivos',
+        body: {
+          'nombre': cropName,
+          'variedadInicial': varietyName,
+          if (durationDays != null) 'duracionCicloDias': durationDays,
+          if (descText.isNotEmpty) 'descripcion': descText,
+        },
+      );
+      if (!mounted) return;
+      final createdVars = created['variedades'];
+      final createdVarId =
+          createdVars is List && createdVars.isNotEmpty && createdVars.first is Map
+              ? '${(createdVars.first as Map)['id'] ?? ''}'
+              : '';
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, createdVarId.isEmpty ? null : createdVarId);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Cultivo y variedad registrados')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _inlineError = error is ApiException ? error.message : '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = math.max(
+      MediaQuery.viewInsetsOf(context).bottom,
+      MediaQuery.viewPaddingOf(context).bottom,
+    );
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Nuevo cultivo',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Registra un cultivo para tu empresa junto con su variedad o semilla inicial para usarlo al abrir ciclos.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          if (_inlineError != null) ...[
+            InfoBanner(
+              text: _inlineError!,
+              tone: AppColors.red,
+              icon: Icons.error_outline_rounded,
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+            controller: _cropNameCtrl,
+            enabled: !_isSaving,
+            maxLength: 100,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Cultivo *',
+              hintText: 'Ej. Pepino, Fresa, Sorgo',
+              helperText: 'Nombre general de lo que vas a cultivar.',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _varietyNameCtrl,
+            enabled: !_isSaving,
+            maxLength: 100,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Semilla o variedad inicial *',
+              hintText: 'Ej. Poinsett 76, Criollo o Estándar',
+              helperText:
+                  'Tipo específico de este cultivo. Si no manejas variedades aún, escribe "Criollo" o "Estándar".',
+              helperMaxLines: 3,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _durationCtrl,
+            enabled: !_isSaving,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Duración aproximada en días (opcional)',
+              hintText: 'Ej. 90',
+              helperText:
+                  'Sirve para sugerir automáticamente la fecha estimada de cosecha.',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _descCtrl,
+            enabled: !_isSaving,
+            maxLength: 255,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Notas o descripción (opcional)',
+              hintText: 'Ej. Siembra en invernadero o temporal',
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isSaving ? null : () => Navigator.pop(context),
+                  child: const Text('Cancelar'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  onPressed: _isSaving ? null : _submit,
+                  child: Text(_isSaving ? 'Guardando...' : 'Guardar cultivo'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<String?> showCreateVarietySheet(
   BuildContext context,
   AppStore store, {
   int? initialCropId,
+  bool lockCrop = false,
 }) async {
-  final cropNameCtrl = TextEditingController();
-  final varietyNameCtrl = TextEditingController();
-  final durationCtrl = TextEditingController();
-  final descCtrl = TextEditingController();
-  final crops = store.catalogs['crops'] ?? const <Map<String, dynamic>>[];
-
-  var isExistingCrop = initialCropId != null && crops.isNotEmpty;
-  int? selectedCropId =
-      initialCropId ??
-      (crops.isNotEmpty
-          ? (crops.first['id'] is int
-              ? crops.first['id'] as int
-              : int.tryParse('${crops.first['id']}'))
-          : null);
-
-  void showMsg(BuildContext ctx, String text) {
-    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  return showDialog<String>(
+  return showModalBottomSheet<String>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
     builder:
-        (dialogContext) => StatefulBuilder(
-          builder:
-              (context, setModalState) => AlertDialog(
-                title: const Text('Nuevo cultivo o variedad'),
-                content: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '¿Qué deseas registrar?',
-                        style: Theme.of(context).textTheme.labelLarge,
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilterChip(
-                            selected: !isExistingCrop,
-                            label: const Text('Nuevo cultivo'),
-                            avatar: const Icon(Icons.grass_outlined, size: 18),
-                            onSelected: (_) {
-                              setModalState(() {
-                                isExistingCrop = false;
-                              });
-                            },
-                          ),
-                          if (crops.isNotEmpty)
-                            FilterChip(
-                              selected: isExistingCrop,
-                              label: const Text('Variedad de cultivo existente'),
-                              avatar: const Icon(Icons.spa_outlined, size: 18),
-                              onSelected: (_) {
-                                setModalState(() {
-                                  isExistingCrop = true;
-                                  selectedCropId ??=
-                                      crops.first['id'] is int
-                                          ? crops.first['id'] as int
-                                          : int.tryParse(
-                                            '${crops.first['id']}',
-                                          );
-                                });
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.section,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          !isExistingCrop
-                              ? 'Registra un cultivo nuevo para tu empresa (ej. Pepino, Fresa) junto con su primera variedad para usarlo de inmediato en tus ciclos.'
-                              : 'Agrega una nueva variedad o semilla dentro de un cultivo que ya está en tu catálogo.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      if (isExistingCrop) ...[
-                        DropdownButtonFormField<int>(
-                          initialValue: selectedCropId,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Cultivo *',
-                          ),
-                          items: [
-                            for (final c in crops)
-                              if ((c['id'] is int
-                                      ? c['id'] as int
-                                      : int.tryParse('${c['id']}')) !=
-                                  null)
-                                DropdownMenuItem(
-                                  value:
-                                      c['id'] is int
-                                          ? c['id'] as int
-                                          : int.parse('${c['id']}'),
-                                  child: Text(
-                                    '${c['nombre']}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                          ],
-                          onChanged:
-                              (val) => setModalState(() => selectedCropId = val),
-                        ),
-                        const SizedBox(height: 12),
-                      ] else ...[
-                        TextField(
-                          controller: cropNameCtrl,
-                          maxLength: 100,
-                          decoration: const InputDecoration(
-                            labelText: 'Nombre del cultivo *',
-                            hintText: 'Ej. Pepino, Fresa, Sorgo',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      TextField(
-                        controller: varietyNameCtrl,
-                        maxLength: 100,
-                        decoration: InputDecoration(
-                          labelText:
-                              !isExistingCrop
-                                  ? 'Nombre de la primera variedad *'
-                                  : 'Nombre de la variedad *',
-                          hintText: 'Ej. Poinsett 76, Criollo, Hass',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: durationCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Duración estimada en días (opcional)',
-                          hintText: 'Ej. 90',
-                          helperText:
-                              'Ayuda a calcular la fecha estimada de cosecha.',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: descCtrl,
-                        maxLength: 255,
-                        decoration: const InputDecoration(
-                          labelText: 'Descripción o notas (opcional)',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('Cancelar'),
-                  ),
-                  FilledButton(
-                    onPressed: () async {
-                      final cropName = cropNameCtrl.text.trim();
-                      final varietyName = varietyNameCtrl.text.trim();
-                      final durationText = durationCtrl.text.trim();
-                      final descText = descCtrl.text.trim();
-
-                      if (!isExistingCrop && cropName.length < 2) {
-                        showMsg(
-                          context,
-                          'Ingresa el nombre del cultivo (mínimo 2 caracteres).',
-                        );
-                        return;
-                      }
-                      if (varietyName.length < 2) {
-                        showMsg(
-                          context,
-                          'Ingresa el nombre de la variedad (mínimo 2 caracteres).',
-                        );
-                        return;
-                      }
-                      int? durationDays;
-                      if (durationText.isNotEmpty) {
-                        durationDays = int.tryParse(durationText);
-                        if (durationDays == null ||
-                            durationDays < 1 ||
-                            durationDays > 3650) {
-                          showMsg(
-                            context,
-                            'La duración debe ser un número entre 1 y 3650 días.',
-                          );
-                          return;
-                        }
-                      }
-
-                      try {
-                        if (!isExistingCrop) {
-                          await store.createResource(
-                            'catalogos/cultivos',
-                            body: {
-                              'nombre': cropName,
-                              'variedadInicial': varietyName,
-                              if (durationDays != null)
-                                'duracionCicloDias': durationDays,
-                              if (descText.isNotEmpty) 'descripcion': descText,
-                            },
-                          );
-                        } else {
-                          if (selectedCropId == null) {
-                            showMsg(context, 'Selecciona un cultivo.');
-                            return;
-                          }
-                          await store.createResource(
-                            'catalogos/cultivos/$selectedCropId/variedades',
-                            body: {
-                              'nombre': varietyName,
-                              if (durationDays != null)
-                                'duracionCicloDias': durationDays,
-                              if (descText.isNotEmpty) 'descripcion': descText,
-                            },
-                          );
-                        }
-                        if (!dialogContext.mounted) return;
-                        Navigator.pop(dialogContext, varietyName);
-                        if (context.mounted) {
-                          showMsg(
-                            context,
-                            !isExistingCrop
-                                ? 'Cultivo y variedad registrados'
-                                : 'Variedad registrada',
-                          );
-                        }
-                      } catch (error) {
-                        if (!context.mounted) return;
-                        final msg =
-                            error is ApiException ? error.message : '$error';
-                        showMsg(context, msg);
-                      }
-                    },
-                    child: const Text('Guardar'),
-                  ),
-                ],
-              ),
+        (_) => _CreateVarietySheet(
+          store: store,
+          initialCropId: initialCropId,
+          lockCrop: lockCrop,
         ),
   );
+}
+
+class _CreateVarietySheet extends StatefulWidget {
+  const _CreateVarietySheet({
+    required this.store,
+    this.initialCropId,
+    this.lockCrop = false,
+  });
+
+  final AppStore store;
+  final int? initialCropId;
+  final bool lockCrop;
+
+  @override
+  State<_CreateVarietySheet> createState() => _CreateVarietySheetState();
+}
+
+class _CreateVarietySheetState extends State<_CreateVarietySheet> {
+  final _varietyNameCtrl = TextEditingController();
+  final _durationCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  int? _selectedCropId;
+  bool _isSaving = false;
+  String? _inlineError;
+
+  @override
+  void initState() {
+    super.initState();
+    final crops = widget.store.catalogs['crops'] ?? const [];
+    _selectedCropId =
+        widget.initialCropId ??
+        (crops.isNotEmpty
+            ? (crops.first['id'] is int
+                ? crops.first['id'] as int
+                : int.tryParse('${crops.first['id']}'))
+            : null);
+  }
+
+  @override
+  void dispose() {
+    _varietyNameCtrl.dispose();
+    _durationCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final varietyName = _varietyNameCtrl.text.trim();
+    final durationText = _durationCtrl.text.trim();
+    final descText = _descCtrl.text.trim();
+
+    if (_selectedCropId == null) {
+      setState(() {
+        _inlineError = 'Selecciona un cultivo.';
+      });
+      return;
+    }
+    if (varietyName.length < 2) {
+      setState(() {
+        _inlineError = 'Ingresa el nombre de la variedad (mínimo 2 caracteres).';
+      });
+      return;
+    }
+    int? durationDays;
+    if (durationText.isNotEmpty) {
+      durationDays = int.tryParse(durationText);
+      if (durationDays == null || durationDays < 1 || durationDays > 3650) {
+        setState(() {
+          _inlineError = 'La duración debe ser un número entre 1 y 3650 días.';
+        });
+        return;
+      }
+    }
+
+    setState(() {
+      _isSaving = true;
+      _inlineError = null;
+    });
+
+    try {
+      final created = await widget.store.createResource(
+        'catalogos/cultivos/$_selectedCropId/variedades',
+        body: {
+          'nombre': varietyName,
+          if (durationDays != null) 'duracionCicloDias': durationDays,
+          if (descText.isNotEmpty) 'descripcion': descText,
+        },
+      );
+      if (!mounted) return;
+      final createdVarId = '${created['id'] ?? ''}';
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, createdVarId.isEmpty ? null : createdVarId);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Variedad registrada')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _inlineError = error is ApiException ? error.message : '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final crops =
+        widget.store.catalogs['crops'] ?? const <Map<String, dynamic>>[];
+    String? lockedCropName;
+    if (widget.lockCrop && _selectedCropId != null) {
+      for (final c in crops) {
+        final cid = c['id'] is int ? c['id'] as int : int.tryParse('${c['id']}');
+        if (cid == _selectedCropId) {
+          lockedCropName = '${c['nombre']}';
+          break;
+        }
+      }
+    }
+
+    final bottomInset = math.max(
+      MediaQuery.viewInsetsOf(context).bottom,
+      MediaQuery.viewPaddingOf(context).bottom,
+    );
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Nueva variedad',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            lockedCropName != null
+                ? 'Agrega una semilla o variedad nueva dentro de "$lockedCropName".'
+                : 'Agrega una semilla o variedad nueva a un cultivo de tu catálogo.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          if (_inlineError != null) ...[
+            InfoBanner(
+              text: _inlineError!,
+              tone: AppColors.red,
+              icon: Icons.error_outline_rounded,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (!widget.lockCrop || lockedCropName == null) ...[
+            DropdownButtonFormField<int>(
+              initialValue: _selectedCropId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Cultivo al que pertenece *',
+              ),
+              items: [
+                for (final c in crops)
+                  if ((c['id'] is int
+                          ? c['id'] as int
+                          : int.tryParse('${c['id']}')) !=
+                      null)
+                    DropdownMenuItem(
+                      value:
+                          c['id'] is int
+                              ? c['id'] as int
+                              : int.parse('${c['id']}'),
+                      child: Text(
+                        '${c['nombre']}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+              ],
+              onChanged:
+                  _isSaving
+                      ? null
+                      : (val) => setState(() => _selectedCropId = val),
+            ),
+            const SizedBox(height: 14),
+          ],
+          TextField(
+            controller: _varietyNameCtrl,
+            enabled: !_isSaving,
+            maxLength: 100,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Nombre de la variedad o semilla *',
+              hintText: 'Ej. Roma, Bola, Criollo',
+              helperText:
+                  'Nombre específico de esta variante para elegirla al crear ciclos.',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _durationCtrl,
+            enabled: !_isSaving,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Duración aproximada en días (opcional)',
+              hintText: 'Ej. 90',
+              helperText:
+                  'Sirve para sugerir automáticamente la fecha estimada de cosecha.',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _descCtrl,
+            enabled: !_isSaving,
+            maxLength: 255,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Notas o descripción (opcional)',
+              hintText: 'Ej. Resistente a heladas tempranas',
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isSaving ? null : () => Navigator.pop(context),
+                  child: const Text('Cancelar'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  onPressed: _isSaving ? null : _submit,
+                  child: Text(_isSaving ? 'Guardando...' : 'Guardar variedad'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SuppliersModule extends StatelessWidget {
@@ -7805,27 +8199,63 @@ class _ReportsModuleState extends State<_ReportsModule> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         if (cycles.isNotEmpty)
-          DropdownButtonFormField<String>(
-            initialValue: activeSelection,
-            decoration: const InputDecoration(
-              labelText: 'Filtrar por ciclo (o ver todos)',
-            ),
-            items: [
-              const DropdownMenuItem<String>(
-                value: null,
-                child: Text('Todos los ciclos'),
-              ),
-              for (final cycle in cycles)
-                DropdownMenuItem(
-                  value: cycle.id,
-                  child: Text(
-                    cycle.displayName.isEmpty
-                        ? '${cycle.crop} · ${cycle.parcel}'
-                        : '${cycle.crop} (${cycle.displayName}) · ${cycle.parcel}',
-                  ),
+          Builder(
+            builder: (context) {
+              String cycleOptionText(FarmCycle cycle) =>
+                  cycle.displayName.isEmpty
+                      ? '${cycle.crop} · ${cycle.parcel}'
+                      : '${cycle.crop} (${cycle.displayName}) · ${cycle.parcel}';
+
+              final allLabels = [
+                'Todos los ciclos',
+                for (final cycle in cycles) cycleOptionText(cycle),
+              ];
+
+              return DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: activeSelection,
+                decoration: const InputDecoration(
+                  labelText: 'Filtrar por ciclo (o ver todos)',
                 ),
-            ],
-            onChanged: (value) => setState(() => selectedCycleId = value),
+                selectedItemBuilder:
+                    (context) => [
+                      for (final label in allLabels)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: ClipRect(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                items: [
+                  const DropdownMenuItem<String>(
+                    value: null,
+                    child: Text(
+                      'Todos los ciclos',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  for (final cycle in cycles)
+                    DropdownMenuItem(
+                      value: cycle.id,
+                      child: Text(
+                        cycleOptionText(cycle),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (value) => setState(() => selectedCycleId = value),
+              );
+            },
           ),
         const SizedBox(height: 16),
         DropdownButtonFormField<String>(

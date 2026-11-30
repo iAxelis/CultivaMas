@@ -20,7 +20,7 @@ class _CultivaPageTransitionsBuilder extends PageTransitionsBuilder {
     return FadeTransition(
       opacity: progress,
       child: ScaleTransition(
-        scale: Tween<double>(begin: .96, end: 1).animate(progress),
+        scale: Tween<double>(begin: .985, end: 1).animate(progress),
         child: child,
       ),
     );

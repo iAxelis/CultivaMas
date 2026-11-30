@@ -373,11 +373,11 @@ class _DataFormScreenState extends State<DataFormScreen> {
       selectedParcel = availableParcels.first.id;
     }
     final varieties = store.catalogs['varieties'] ?? [];
-    final varietyNames = varieties.map((row) => '${row['nombre']}').toList();
+    final varietyIds = varieties.map((row) => '${row['id']}').toList();
     if (widget.type == 'cycle' &&
-        varietyNames.isNotEmpty &&
-        !varietyNames.contains(selectedVariety)) {
-      selectedVariety = varietyNames.first;
+        varietyIds.isNotEmpty &&
+        !varietyIds.contains(selectedVariety)) {
+      selectedVariety = varietyIds.first;
     }
     final hasEligibleCycle = store.cycles.any(_isCycleEligibleForForm);
     if (widget.type == 'cycle' &&
@@ -2002,7 +2002,7 @@ class _DataFormScreenState extends State<DataFormScreen> {
             .toList();
     final varieties = store.catalogs['varieties'] ?? [];
     final selectedVarietyRow = _firstOrNull(
-      varieties.where((row) => '${row['nombre']}' == selectedVariety),
+      varieties.where((row) => '${row['id']}' == selectedVariety),
     );
     final selectedVarietyDescription =
         '${selectedVarietyRow?['descripcion'] ?? ''}'.trim();
@@ -2049,12 +2049,13 @@ class _DataFormScreenState extends State<DataFormScreen> {
                     : selectedVarietyDescription
                 : 'Selecciona el cultivo y variedad que vas a sembrar en esta parcela.',
         child: DropdownButtonFormField<String>(
+          key: ValueKey('cycle-variety-${varieties.length}-$selectedVariety'),
           isExpanded: true,
           initialValue: selectedVariety,
           items: [
             for (final variety in varieties)
               DropdownMenuItem(
-                value: '${variety['nombre']}',
+                value: '${variety['id']}',
                 child: Text(_varietyDisplayLabel(store, variety)),
               ),
           ],
@@ -2065,22 +2066,44 @@ class _DataFormScreenState extends State<DataFormScreen> {
       ),
       if (store.role == UserRole.admin) ...[
         const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () async {
-              final createdVarietyName = await showCreateCropOrVarietyDialog(
-                context,
-                store,
-              );
-              if (!mounted || createdVarietyName == null) return;
-              setState(() {
-                selectedVariety = createdVarietyName;
-              });
-            },
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-            label: const Text('¿No está tu cultivo o variedad? Agrégalo aquí'),
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: () async {
+                final createdVarietyId = await showCreateCropSheet(
+                  context,
+                  store,
+                );
+                if (!mounted || createdVarietyId == null) return;
+                setState(() {
+                  selectedVariety = createdVarietyId;
+                });
+              },
+              icon: const Icon(Icons.grass_outlined, size: 18),
+              label: const Text('Nuevo cultivo'),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final currentCropId =
+                    selectedVarietyRow?['cultivoId'] is int
+                        ? selectedVarietyRow!['cultivoId'] as int
+                        : int.tryParse('${selectedVarietyRow?['cultivoId']}');
+                final createdVarietyId = await showCreateVarietySheet(
+                  context,
+                  store,
+                  initialCropId: currentCropId,
+                );
+                if (!mounted || createdVarietyId == null) return;
+                setState(() {
+                  selectedVariety = createdVarietyId;
+                });
+              },
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+              label: const Text('Agregar variedad'),
+            ),
+          ],
         ),
       ],
       const SizedBox(height: 20),
@@ -2480,11 +2503,14 @@ class _DataFormScreenState extends State<DataFormScreen> {
           if (parcel == null) {
             throw const ApiException('Selecciona una parcela disponible.');
           }
-          final variety = _rowByName(
-            store.catalogs['varieties'] ?? [],
-            selectedVariety,
-            'una variedad',
+          final varieties = store.catalogs['varieties'] ?? [];
+          final variety = _firstOrNull(
+            varieties.where((row) => '${row['id']}' == selectedVariety),
           );
+          if (variety == null) {
+            throw const ApiException('Selecciona una variedad disponible.');
+          }
+          final varietyDisplayName = '${variety['nombre'] ?? ''}'.trim();
           createdResource = await store.createResource(
             'ciclos',
             body: {
@@ -2492,7 +2518,9 @@ class _DataFormScreenState extends State<DataFormScreen> {
               'variedadId': _numericId('${variety['id']}', 'variedad'),
               'nombre':
                   cycleNameController.text.trim().isEmpty
-                      ? selectedVariety
+                      ? (varietyDisplayName.isNotEmpty
+                          ? varietyDisplayName
+                          : 'Ciclo productivo')
                       : cycleNameController.text.trim(),
               'fechaInicio': _dateValue(cycleDateController),
               if (cycleEndDateController.text.trim().isNotEmpty)

@@ -10,6 +10,25 @@ import '../features/screens/screens.dart';
 String _homeFor(UserRole role) =>
     role == UserRole.capturista ? '/capture' : '/home';
 
+CustomTransitionPage<void> _tabPage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 140),
+    reverseTransitionDuration: const Duration(milliseconds: 100),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curve = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: FadeTransition(opacity: curve, child: child),
+      );
+    },
+  );
+}
+
 GoRouter createAppRouter(AppStore store) => GoRouter(
   initialLocation: '/splash',
   refreshListenable: store,
@@ -113,20 +132,46 @@ GoRouter createAppRouter(AppStore store) => GoRouter(
       path: '/company/new',
       builder: (_, __) => const CompanyFormScreen(),
     ),
-    GoRoute(path: '/home', builder: (_, __) => const HomeScreen()),
-    GoRoute(path: '/capture', builder: (_, __) => const CaptureHomeScreen()),
-    GoRoute(path: '/cycles', builder: (_, __) => const CyclesScreen()),
+    ShellRoute(
+      builder:
+          (_, state, child) =>
+              MainTabShell(currentPath: state.uri.path, child: child),
+      routes: [
+        GoRoute(
+          path: '/home',
+          pageBuilder: (_, state) => _tabPage(state, const HomeScreen()),
+        ),
+        GoRoute(
+          path: '/capture',
+          pageBuilder:
+              (_, state) => _tabPage(state, const CaptureHomeScreen()),
+        ),
+        GoRoute(
+          path: '/cycles',
+          pageBuilder: (_, state) => _tabPage(state, const CyclesScreen()),
+        ),
+        GoRoute(
+          path: '/sales',
+          pageBuilder: (_, state) => _tabPage(state, const SalesScreen()),
+        ),
+        GoRoute(
+          path: '/records',
+          pageBuilder: (_, state) => _tabPage(state, const RecordsScreen()),
+        ),
+        GoRoute(
+          path: '/more',
+          pageBuilder: (_, state) => _tabPage(state, const MoreScreen()),
+        ),
+      ],
+    ),
     GoRoute(
       path: '/cycles/:id',
       builder: (_, state) => CycleDetailScreen(id: state.pathParameters['id']!),
     ),
-    GoRoute(path: '/sales', builder: (_, __) => const SalesScreen()),
     GoRoute(
       path: '/sales/:id',
       builder: (_, state) => SaleDetailScreen(id: state.pathParameters['id']!),
     ),
-    GoRoute(path: '/records', builder: (_, __) => const RecordsScreen()),
-    GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
     GoRoute(
       path: '/properties',
       builder: (_, __) => const ModuleScreen(slug: 'predios'),
