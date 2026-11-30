@@ -13,7 +13,7 @@ Documento de referencia con todos los accesos, datos precargados en la base de d
 - **URL de API embebida en este APK:**
   `https://backend-production-6794d9bc.up.railway.app/api/v1`
 - **Cliente Web PWA en vivo (Cloudflare Pages, HTTPS fijo gratuito, ideal para iOS Safari y navegador):**
-  `https://cultiva-plus.pages.dev` (último deploy: `https://caf531b0.cultiva-plus.pages.dev`)
+  `https://cultiva-plus.pages.dev` (último deploy: `https://4bd69a96.cultiva-plus.pages.dev`)
   *(En iPhone/iPad: abrir en **Safari** -> botón **Compartir** -> **Agregar a la pantalla de inicio** para usarla como app en pantalla completa).*
 
 > **Ya NO necesitás tener tu laptop encendida ni usar `trycloudflare.com` para probar el APK.** El backend y la base MySQL `8.4.13` corren directamente en Railway.
